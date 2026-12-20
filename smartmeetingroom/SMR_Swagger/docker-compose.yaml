@@ -1,0 +1,19 @@
+version: '3'
+
+services:
+  cbgv-new-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: cbgv-new-service
+    ports:
+      - "8041:8041"
+    restart: always
+    env_file:
+      - .env
+    networks:
+      - cbgv-net
+
+networks:
+  cbgv-net:
+    external: true

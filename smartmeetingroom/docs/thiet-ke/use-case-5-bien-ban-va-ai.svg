@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="820" viewBox="0 0 1120 820" font-family="Arial, Helvetica, sans-serif" font-size="13">
+<defs><marker id="open" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="12" markerHeight="12" orient="auto"><path d="M1,1 L11,6 L1,11" fill="none" stroke="#333" stroke-width="1.3"/></marker><marker id="tri" viewBox="0 0 16 16" refX="15" refY="8" markerWidth="16" markerHeight="16" orient="auto"><path d="M1,1 L15,8 L1,15 Z" fill="#fff" stroke="#333" stroke-width="1.3"/></marker></defs>
+<rect width="1120" height="820" fill="#fff"/>
+<rect x="230" y="20" width="700" height="780" fill="#fff" stroke="#333" stroke-width="1.4"/>
+<text x="580.0" y="40" text-anchor="middle" font-weight="bold" font-size="14">Quản lý biên bản</text>
+<line x1="103.1" y1="165.4" x2="326.0" y2="101.3" stroke="#333" stroke-width="1.2"/>
+<line x1="104.0" y1="171.9" x2="295.0" y2="170.7" stroke="#333" stroke-width="1.2"/>
+<line x1="103.1" y1="178.4" x2="324.3" y2="239.2" stroke="#333" stroke-width="1.2"/>
+<line x1="96.0" y1="189.9" x2="374.0" y2="500.9" stroke="#333" stroke-width="1.2"/>
+<line x1="103.8" y1="438.9" x2="304.6" y2="412.5" stroke="#333" stroke-width="1.2"/>
+<line x1="103.1" y1="448.4" x2="324.3" y2="509.2" stroke="#333" stroke-width="1.2"/>
+<line x1="103.7" y1="688.2" x2="308.7" y2="654.8" stroke="#333" stroke-width="1.2"/>
+<line x1="103.8" y1="694.8" x2="303.0" y2="718.5" stroke="#333" stroke-width="1.2"/>
+<line x1="505.0" y1="80.0" x2="655.0" y2="80.0" stroke="#333" stroke-width="1.2" stroke-dasharray="6,4" marker-end="url(#open)"/>
+<line x1="673.2" y1="346.9" x2="486.8" y2="383.1" stroke="#333" stroke-width="1.2" stroke-dasharray="6,4" marker-end="url(#open)"/>
+<line x1="665.6" y1="436.9" x2="494.4" y2="413.1" stroke="#333" stroke-width="1.2" stroke-dasharray="6,4" marker-end="url(#open)"/>
+<line x1="494.4" y1="543.1" x2="665.6" y2="566.9" stroke="#333" stroke-width="1.2" stroke-dasharray="6,4" marker-end="url(#open)"/>
+<line x1="1006.0" y1="81.8" x2="865.0" y2="80.8" stroke="#333" stroke-width="1.2"/>
+<line x1="1006.0" y1="442.7" x2="864.4" y2="446.9" stroke="#333" stroke-width="1.2"/>
+<line x1="1006.0" y1="590.9" x2="863.8" y2="584.6" stroke="#333" stroke-width="1.2"/>
+<ellipse cx="400" cy="80" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="76.0" text-anchor="middle">Tạo dự thảo biên bản từ</text>
+<text x="400" y="92.0" text-anchor="middle">AI</text>
+<ellipse cx="400" cy="170" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="174.0" text-anchor="middle">Soạn, sửa biên bản</text>
+<ellipse cx="400" cy="260" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="264.0" text-anchor="middle">Gửi duyệt biên bản</text>
+<ellipse cx="400" cy="400" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="404.0" text-anchor="middle">Duyệt biên bản</text>
+<ellipse cx="400" cy="530" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="534.0" text-anchor="middle">Xem nhiệm vụ RACI</text>
+<ellipse cx="400" cy="640" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="644.0" text-anchor="middle">Xem biên bản đã công bố</text>
+<ellipse cx="400" cy="730" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="400" y="726.0" text-anchor="middle">Nghe lại ghi âm, xem phụ</text>
+<text x="400" y="742.0" text-anchor="middle">đề</text>
+<ellipse cx="760" cy="80" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="760" y="76.0" text-anchor="middle">Lấy nội dung và biên bản</text>
+<text x="760" y="92.0" text-anchor="middle">Word từ AI Meeting</text>
+<ellipse cx="760" cy="330" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="760" y="334.0" text-anchor="middle">Trả về biên bản</text>
+<ellipse cx="760" cy="450" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="760" y="454.0" text-anchor="middle">Công bố biên bản</text>
+<ellipse cx="760" cy="580" rx="105" ry="30" fill="#FFFFCC" stroke="#A80036" stroke-width="1.4"/>
+<text x="760" y="576.0" text-anchor="middle">Lấy phân công RACI đã</text>
+<text x="760" y="592.0" text-anchor="middle">chốt</text>
+<circle cx="80" cy="142" r="9" fill="#FFFFCC" stroke="#A80036" stroke-width="1.5"/>
+<line x1="80" y1="151" x2="80" y2="178" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="65" y1="162" x2="95" y2="162" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="80" y1="178" x2="68" y2="198" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="80" y1="178" x2="92" y2="198" stroke="#333" stroke-width="1.5" fill="none"/>
+<text x="80" y="216" text-anchor="middle" font-weight="bold">Thư ký</text>
+<circle cx="80" cy="412" r="9" fill="#FFFFCC" stroke="#A80036" stroke-width="1.5"/>
+<line x1="80" y1="421" x2="80" y2="448" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="65" y1="432" x2="95" y2="432" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="80" y1="448" x2="68" y2="468" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="80" y1="448" x2="92" y2="468" stroke="#333" stroke-width="1.5" fill="none"/>
+<text x="80" y="486" text-anchor="middle" font-weight="bold">Chủ trì</text>
+<circle cx="80" cy="662" r="9" fill="#FFFFCC" stroke="#A80036" stroke-width="1.5"/>
+<line x1="80" y1="671" x2="80" y2="698" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="65" y1="682" x2="95" y2="682" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="80" y1="698" x2="68" y2="718" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="80" y1="698" x2="92" y2="718" stroke="#333" stroke-width="1.5" fill="none"/>
+<text x="80" y="736" text-anchor="middle" font-weight="bold">Thành viên</text>
+<circle cx="1030" cy="52" r="9" fill="#FFFFCC" stroke="#A80036" stroke-width="1.5"/>
+<line x1="1030" y1="61" x2="1030" y2="88" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1015" y1="72" x2="1045" y2="72" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1030" y1="88" x2="1018" y2="108" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1030" y1="88" x2="1042" y2="108" stroke="#333" stroke-width="1.5" fill="none"/>
+<text x="1030" y="126" text-anchor="middle" font-weight="bold">AI Meeting</text>
+<circle cx="1030" cy="412" r="9" fill="#FFFFCC" stroke="#A80036" stroke-width="1.5"/>
+<line x1="1030" y1="421" x2="1030" y2="448" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1015" y1="432" x2="1045" y2="432" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1030" y1="448" x2="1018" y2="468" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1030" y1="448" x2="1042" y2="468" stroke="#333" stroke-width="1.5" fill="none"/>
+<text x="1030" y="486" text-anchor="middle" font-weight="bold">Hệ thống Email</text>
+<circle cx="1030" cy="562" r="9" fill="#FFFFCC" stroke="#A80036" stroke-width="1.5"/>
+<line x1="1030" y1="571" x2="1030" y2="598" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1015" y1="582" x2="1045" y2="582" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1030" y1="598" x2="1018" y2="618" stroke="#333" stroke-width="1.5" fill="none"/>
+<line x1="1030" y1="598" x2="1042" y2="618" stroke="#333" stroke-width="1.5" fill="none"/>
+<text x="1030" y="636" text-anchor="middle" font-weight="bold">Hệ thống báo cáo</text>
+<text x="1030" y="651" text-anchor="middle" font-weight="bold">thông minh</text>
+<rect x="545.5" y="70.0" width="69" height="16" fill="#fff"/>
+<text x="580.0" y="82.0" text-anchor="middle" font-size="12" font-style="italic">«include»</text>
+<rect x="510.5" y="355.0" width="139" height="16" fill="#fff"/>
+<text x="580.0" y="367.0" text-anchor="middle" font-size="12" font-style="italic">«extend» [chưa đạt]</text>
+<rect x="517.5" y="415.0" width="125" height="16" fill="#fff"/>
+<text x="580.0" y="427.0" text-anchor="middle" font-size="12" font-style="italic">«extend» [đồng ý]</text>
+<rect x="545.5" y="545.0" width="69" height="16" fill="#fff"/>
+<text x="580.0" y="557.0" text-anchor="middle" font-size="12" font-style="italic">«include»</text>
+</svg>

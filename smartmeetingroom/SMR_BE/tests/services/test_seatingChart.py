@@ -1,0 +1,182 @@
+from tests.helpers import create_user
+from app.services.meeting import create_meeting
+from app.services.room import create_room, set_room_seat_layout
+from app.services.seatingChart import assign_seat, get_or_create_chart, set_layout
+
+
+def _register(email):
+    return create_user(email)
+
+
+def test_new_meeting_seating_chart_copies_room_layout(app):
+    secretary = _register("thuky_seat@example.com")
+    chair = _register("chutri_seat@example.com")
+
+    room = create_room({"ten_phong": "Phòng họp C1", "suc_chua": 10, "vi_tri": "Tầng 1"}, secretary.id)
+    room_layout = {"seats": [{"id": "s1", "label": "A1", "side": "top"}]}
+    set_room_seat_layout(room.id, room_layout, secretary.id)
+
+    meeting = create_meeting(
+        {
+            "tieu_de": "Họp gắn phòng có sẵn sơ đồ",
+            "thoi_gian_bat_dau": "2026-08-20T09:00:00",
+            "chu_tri_user_id": chair.id,
+            "room_id": room.id,
+        },
+        secretary.id,
+    )
+
+    chart = get_or_create_chart(meeting.id)
+    assert chart.layout == room_layout
+
+
+def test_new_meeting_without_room_gets_empty_layout(app):
+    secretary = _register("thuky_seat2@example.com")
+    chair = _register("chutri_seat2@example.com")
+
+    meeting = create_meeting(
+        {
+            "tieu_de": "Họp không gắn phòng",
+            "thoi_gian_bat_dau": "2026-08-20T09:00:00",
+            "chu_tri_user_id": chair.id,
+        },
+        secretary.id,
+    )
+
+    chart = get_or_create_chart(meeting.id)
+    assert chart.layout == {}
+
+
+def test_meeting_seating_chart_edit_does_not_change_room_layout(app):
+    secretary = _register("thuky_seat3@example.com")
+    chair = _register("chutri_seat3@example.com")
+
+    room = create_room({"ten_phong": "Phòng họp C2", "suc_chua": 10, "vi_tri": "Tầng 1"}, secretary.id)
+    room_layout = {"seats": [{"id": "s1", "label": "A1", "side": "top"}]}
+    set_room_seat_layout(room.id, room_layout, secretary.id)
+
+    meeting = create_meeting(
+        {
+            "tieu_de": "Họp sửa sơ đồ riêng",
+            "thoi_gian_bat_dau": "2026-08-20T09:00:00",
+            "chu_tri_user_id": chair.id,
+            "room_id": room.id,
+        },
+        secretary.id,
+    )
+
+    get_or_create_chart(meeting.id)  # tạo chart, copy layout từ phòng
+    new_layout = {"seats": [{"id": "s1", "label": "A1", "side": "top"}, {"id": "s2", "label": "A2", "side": "left"}]}
+    set_layout(meeting.id, new_layout, secretary.id)
+
+    # Sửa sơ đồ CHO CUỘC HỌP NÀY không được đụng tới sơ đồ mặc định của phòng.
+    room_after = create_room({"ten_phong": "Phòng họp C3", "suc_chua": 5, "vi_tri": "Tầng 1"}, secretary.id)
+    assert room_after.seat_layout is None
+    fresh_meeting = create_meeting(
+        {
+            "tieu_de": "Họp khác cùng phòng C2",
+            "thoi_gian_bat_dau": "2026-08-21T09:00:00",
+            "chu_tri_user_id": chair.id,
+            "room_id": room.id,
+        },
+        secretary.id,
+    )
+    fresh_chart = get_or_create_chart(fresh_meeting.id)
+    assert fresh_chart.layout == room_layout
+
+
+def test_cannot_assign_seat_to_non_participant(app):
+    secretary = _register("thuky_seat4@example.com")
+    chair = _register("chutri_seat4@example.com")
+    outsider = _register("outsider_seat4@example.com")
+
+    meeting = create_meeting(
+        {
+            "tieu_de": "Họp gán ghế",
+            "thoi_gian_bat_dau": "2026-08-20T09:00:00",
+            "chu_tri_user_id": chair.id,
+        },
+        secretary.id,
+    )
+
+    try:
+        assign_seat(meeting.id, {"user_id": outsider.id, "vi_tri": "A1"}, secretary.id)
+        assert False, "Không được gán chỗ ngồi cho người ngoài cuộc họp"
+    except ValueError:
+        pass
+
+    assignment = assign_seat(meeting.id, {"user_id": chair.id, "vi_tri": "A1"}, secretary.id)
+    assert assignment.user_id == chair.id
+
+
+def _layout(labels):
+    return {
+        "tableShape": "rectangle",
+        "seats": [{"id": f"s_{i}", "label": lb, "x": 10 + i * 10, "y": 50} for i, lb in enumerate(labels)],
+    }
+
+
+def test_member_self_registers_seat_like_cinema(app):
+    """Thành viên tự chọn ghế cho mình (kiểu đặt vé xem phim): chỉ chọn ghế có trong sơ đồ, không
+    chọn ghế người khác đã đặt, không chọn hộ người khác, tự bỏ được ghế mình."""
+    from app.models.enums import VaiTro
+    from app.services.meetingParticipant import add_participant
+    from app.services.seatingChart import remove_assignment
+
+    secretary = _register("thuky_seat5@example.com")
+    chair = _register("chutri_seat5@example.com")
+    member = _register("member_seat5@example.com")
+    member2 = _register("member2_seat5@example.com")
+    meeting = create_meeting(
+        {
+            "tieu_de": "Họp tự chọn ghế",
+            "thoi_gian_bat_dau": "2026-08-20T09:00:00",
+            "chu_tri_user_id": chair.id,
+        },
+        secretary.id,
+    )
+    add_participant(meeting.id, {"user_id": member.id, "role": VaiTro.THANH_VIEN}, secretary.id)
+    add_participant(meeting.id, {"user_id": member2.id, "role": VaiTro.THANH_VIEN}, secretary.id)
+    set_layout(meeting.id, _layout(["A1", "A2", "A3"]), secretary.id)
+
+    # tự đăng ký (không gửi user_id) -> gán cho chính mình
+    mine = assign_seat(meeting.id, {"vi_tri": "A1"}, member.id)
+    assert mine.user_id == member.id and mine.vi_tri == "A1"
+
+    # người khác không chiếm được ghế đã có người
+    try:
+        assign_seat(meeting.id, {"vi_tri": "A1"}, member2.id)
+        assert False, "Không được chọn ghế người khác đã đặt"
+    except ValueError as e:
+        assert "đã có người" in str(e)
+
+    # ghế không có trong sơ đồ -> từ chối
+    try:
+        assign_seat(meeting.id, {"vi_tri": "Z9"}, member2.id)
+        assert False, "Ghế ngoài sơ đồ phải bị từ chối"
+    except ValueError as e:
+        assert "không có trong sơ đồ" in str(e)
+
+    # thành viên không gán hộ người khác
+    try:
+        assign_seat(meeting.id, {"user_id": member2.id, "vi_tri": "A2"}, member.id)
+        assert False, "Thành viên không được gán ghế cho người khác"
+    except ValueError:
+        pass
+
+    # đổi ghế của chính mình: ghi đè assignment cũ, không tạo 2 dòng
+    moved = assign_seat(meeting.id, {"vi_tri": "A2"}, member.id)
+    assert moved.id == mine.id and moved.vi_tri == "A2"
+
+    # thành viên khác không bỏ được ghế của mình; mình tự bỏ được
+    try:
+        remove_assignment(meeting.id, moved.id, member2.id)
+        assert False, "Không được bỏ ghế của người khác"
+    except ValueError:
+        pass
+    remove_assignment(meeting.id, moved.id, member.id)
+    assert get_or_create_chart(meeting.id).assignments == []
+
+    # thư ký vẫn gán được cho người khác
+    by_secretary = assign_seat(meeting.id, {"user_id": member2.id, "vi_tri": "A3"}, secretary.id)
+    assert by_secretary.user_id == member2.id

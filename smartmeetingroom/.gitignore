@@ -1,0 +1,6 @@
+.env
+
+# Nhật ký nginx, bản sao lưu CSDL, chứng chỉ https — không đưa vào mã nguồn
+logs/
+backups/
+gateway/certs/

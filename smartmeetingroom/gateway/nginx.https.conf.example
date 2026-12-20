@@ -1,0 +1,38 @@
+# Bản https cho máy chủ thật — đổi tên thành nginx.conf (hoặc sửa volume trong docker-compose.yml) khi đã có tên
+# miền và chứng chỉ. Chứng chỉ đặt ở gateway/certs/ (KHÔNG commit khoá riêng), mount vào /etc/nginx/certs.
+# Nhớ: WEB_BASE_URL=https://<tên miền> trong .env (BE tự bật cookie Secure), mở cổng 443 trong compose.
+upstream smr_web { server web:80; }
+upstream smr_api { server api:5000; }
+
+include /etc/nginx/smr/http.conf;
+
+# Mọi truy cập http → https
+server {
+    listen 80 default_server;
+    include /etc/nginx/smr/real_ip.conf;
+    access_log /var/log/nginx/smr/access-$smr_month.log smr;
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl default_server;
+    http2 on;
+    server_name smr.example.edu.vn;   # ← tên miền thật
+
+    ssl_certificate     /etc/nginx/certs/fullchain.pem;
+    ssl_certificate_key /etc/nginx/certs/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 1d;
+    ssl_session_tickets off;
+
+    client_max_body_size 200m;
+    include /etc/nginx/smr/real_ip.conf;
+    access_log /var/log/nginx/smr/access-$smr_month.log smr;
+
+    # HSTS tự bật vì $scheme là https (xem $smr_hsts trong smr/http.conf).
+    include /etc/nginx/smr/locations.conf;
+}

@@ -1,0 +1,7 @@
+Flask==3.1.0
+Flask-Cors==5.0.0
+Flask-JWT-Extended==4.6.0
+python-dotenv==1.0.1
+PyJWT
+requests
+flask_swagger_ui

@@ -1,0 +1,48 @@
+# Môi trường THỬ (staging) — chạy song song bản thật, tách hẳn dữ liệu, KHÔNG gửi thư / thông báo đẩy thật.
+#
+#   docker compose -p smr-staging -f docker-compose.yml -f docker-compose.staging.yml up -d --build
+#   mở http://localhost:${STAGING_PORT:-8090}
+#
+# Khác bản thật:
+#   - project riêng (-p smr-staging) → CSDL, Redis, tệp tải lên nằm trong volume riêng, không đụng dữ liệu thật
+#   - thư không gửi đi mà ghi ra tệp trong volume staging_mail (MAIL_OUTBOX_DIR)
+#   - tắt thông báo đẩy (FIREBASE_CREDENTIALS_FILE rỗng), không gửi thư cảnh báo bảo mật
+#   - không chạy sao lưu
+# Lần đầu dựng, CSDL staging nạp dump trong db/init giống bản thật; muốn CSDL trống thì đặt STAGING_DB_INIT tới
+# một thư mục rỗng.
+services:
+  gateway:
+    ports: !override
+      - "${STAGING_PORT:-8090}:80"
+    volumes: !override
+      - ./gateway/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ./gateway/smr:/etc/nginx/smr:ro
+      - gateway_dynamic:/etc/nginx/smr-dynamic
+      - staging_logs:/var/log/nginx/smr
+
+  api:
+    environment:
+      ENVIRONMENT: staging
+      WEB_BASE_URL: http://localhost:${STAGING_PORT:-8090}
+      MAIL_OUTBOX_DIR: /data/mail_outbox
+      FIREBASE_CREDENTIALS_FILE: ""
+      SECURITY_ALERT_EMAILS: ""
+      OPS_BACKUP_DIR: ""   # staging không chạy sao lưu
+    volumes: !override
+      - staging_uploads:/data/uploads
+      - staging_mail:/data/mail_outbox
+      - gateway_dynamic:/data/gateway
+      - staging_logs:/data/gateway-logs:ro
+
+  db:
+    volumes: !override
+      - db_data:/var/lib/mysql
+      - ${STAGING_DB_INIT:-./db/init}:/docker-entrypoint-initdb.d:ro
+
+  backup:
+    profiles: ["never"]
+
+volumes:
+  staging_uploads:
+  staging_mail:
+  staging_logs:

@@ -1,0 +1,29 @@
+sequenceDiagram
+    actor ChuTri
+    actor ThanhVien
+    participant ManHinhBieuQuyet
+    participant XuLyBieuQuyet
+    participant BangPhienBieuQuyet
+    participant BangPhieuBieuQuyet
+    ChuTri->>ManHinhBieuQuyet: NhapNoiDungVaCacLuaChon
+    ChuTri->>ManHinhBieuQuyet: NhanNutMoBieuQuyet
+    ManHinhBieuQuyet->>XuLyBieuQuyet: GuiYeuCauMoPhien
+    XuLyBieuQuyet->>BangPhienBieuQuyet: KiemTraDaCoPhienDangMo
+    alt DaCoPhienDangMo
+        XuLyBieuQuyet-->>ManHinhBieuQuyet: BaoLoiDaCoPhienDangMo
+    else ChuaCo
+        XuLyBieuQuyet->>BangPhienBieuQuyet: LuuPhienDangDienRa
+        XuLyBieuQuyet-->>ManHinhBieuQuyet: PhatPhienMoiChoMoiNguoi
+    end
+    ThanhVien->>ManHinhBieuQuyet: ChonLuaChon
+    ManHinhBieuQuyet->>XuLyBieuQuyet: GuiPhieu
+    alt DaBieuQuyetTruocDo
+        XuLyBieuQuyet->>BangPhieuBieuQuyet: CapNhatLuaChon
+    else ChuaBieuQuyet
+        XuLyBieuQuyet->>BangPhieuBieuQuyet: LuuPhieuMoi
+    end
+    XuLyBieuQuyet-->>ManHinhBieuQuyet: PhatKetQuaTamThoi
+    ChuTri->>ManHinhBieuQuyet: NhanNutDongBieuQuyet
+    ManHinhBieuQuyet->>XuLyBieuQuyet: GuiYeuCauDongPhien
+    XuLyBieuQuyet->>BangPhienBieuQuyet: CapNhatDaKetThuc
+    XuLyBieuQuyet-->>ManHinhBieuQuyet: PhatKetQuaCuoiCung

@@ -1,0 +1,19 @@
+sequenceDiagram
+    actor ThuKy
+    participant ManHinhAIMeeting
+    participant XuLyBienBan
+    participant AIMeeting
+    participant BangBienBan
+    ThuKy->>ManHinhAIMeeting: NhanNutTaoDuThaoTuAI
+    ManHinhAIMeeting->>XuLyBienBan: GuiYeuCauTaoDuThao
+    XuLyBienBan->>BangBienBan: KiemTraBienBanConDuThao
+    alt BienBanDaGuiDuyet
+        XuLyBienBan-->>ManHinhAIMeeting: BaoLoiKhongTheGhiDe
+    else ConDuThaoHoacChuaCo
+        XuLyBienBan->>AIMeeting: LayVanBanCaCuocHop
+        AIMeeting-->>XuLyBienBan: TraVeVanBan
+        XuLyBienBan->>AIMeeting: LayBienBanWordDoAISoan
+        AIMeeting-->>XuLyBienBan: TraVeTepWord
+        XuLyBienBan->>BangBienBan: LuuNoiDungVaTepVaoDuThao
+        XuLyBienBan-->>ManHinhAIMeeting: PhanHoiDuThaoDaSanSang
+    end

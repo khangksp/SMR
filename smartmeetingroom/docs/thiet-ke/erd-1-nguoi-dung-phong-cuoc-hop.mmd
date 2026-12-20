@@ -1,0 +1,136 @@
+erDiagram
+    user {
+        int id PK
+        varchar email
+        varchar ho_va_ten
+        varchar so_dien_thoai
+        int don_vi_id FK
+        bool is_active
+        bool is_guest
+        datetime created_at
+    }
+    don_vi {
+        int id PK
+        varchar ten_don_vi
+        int truong_don_vi_user_id FK
+        datetime created_at
+    }
+    room {
+        int id PK
+        varchar ten_phong
+        int suc_chua
+        varchar vi_tri
+        varchar trang_thai
+        text ghi_chu
+        json seat_layout
+        varchar display_token
+        varchar mo_hinh_3d
+        varchar camera_url
+        json camera_calib
+        datetime created_at
+        datetime updated_at
+    }
+    meeting {
+        int id PK
+        varchar tieu_de
+        datetime thoi_gian_bat_dau
+        datetime thoi_gian_ket_thuc
+        varchar dia_diem
+        int room_id FK
+        varchar loai_cuoc_hop
+        varchar trang_thai
+        varchar ai_meeting_id
+        datetime han_nop_tai_lieu
+        datetime han_duyet_tai_lieu
+        bool khoa_diem_danh
+        json da_nhac
+        int created_by FK
+        datetime created_at
+    }
+    meeting_participant {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        json roles
+        varchar invite_status
+        text ly_do_vang_mat
+        varchar attendance_status
+        varchar hinh_thuc_tham_du
+        int delegated_to_user_id FK
+        datetime checked_in_at
+        datetime created_at
+    }
+    agenda_item {
+        int id PK
+        int meeting_id FK
+        int thu_tu
+        varchar tieu_de
+        text mo_ta
+        int thoi_luong_phut
+        int nguoi_trinh_bay_user_id FK
+        varchar file_path
+    }
+    seating_chart {
+        int id PK
+        int meeting_id FK
+        json layout
+        datetime created_at
+    }
+    seating_assignment {
+        int id PK
+        int seating_chart_id FK
+        int user_id FK
+        varchar vi_tri
+    }
+    meeting_deadline_log {
+        int id PK
+        int meeting_id FK
+        datetime han_nop_cu
+        datetime han_nop_moi
+        datetime han_duyet_cu
+        datetime han_duyet_moi
+        text ly_do
+        int changed_by FK
+        datetime created_at
+    }
+    notification {
+        int id PK
+        int user_id FK
+        int meeting_id FK
+        varchar loai
+        varchar noi_dung
+        bool is_read
+        datetime created_at
+    }
+    device_token {
+        int id PK
+        int user_id FK
+        varchar token
+        varchar platform
+        datetime created_at
+        datetime last_seen_at
+    }
+    revoked_token {
+        varchar jti PK
+        varchar token_type
+        int user_id
+        datetime expires_at
+        datetime revoked_at
+    }
+    don_vi |o--o{ user : "don_vi_id"
+    user |o--o{ don_vi : "truong_don_vi_user_id"
+    room |o--o{ meeting : "room_id"
+    user |o--o{ meeting : "created_by"
+    meeting ||--o{ meeting_participant : "meeting_id"
+    user ||--o{ meeting_participant : "user_id"
+    user |o--o{ meeting_participant : "delegated_to_user_id"
+    meeting ||--o{ agenda_item : "meeting_id"
+    user |o--o{ agenda_item : "nguoi_trinh_bay_user_id"
+    meeting ||--o{ seating_chart : "meeting_id"
+    seating_chart ||--o{ seating_assignment : "seating_chart_id"
+    user ||--o{ seating_assignment : "user_id"
+    meeting ||--o{ meeting_deadline_log : "meeting_id"
+    user |o--o{ meeting_deadline_log : "changed_by"
+    user ||--o{ notification : "user_id"
+    meeting |o--o{ notification : "meeting_id"
+    user ||--o{ device_token : "user_id"

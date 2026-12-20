@@ -1,0 +1,24 @@
+sequenceDiagram
+    actor NguoiDung
+    participant ManHinhDangNhap
+    participant Google
+    participant XuLyDangNhap
+    participant BangNguoiDung
+    NguoiDung->>ManHinhDangNhap: TruyCapTrangDangNhap
+    NguoiDung->>ManHinhDangNhap: NhanNutDangNhapBangGoogle
+    ManHinhDangNhap->>Google: MoCuaSoChonTaiKhoan
+    Google-->>ManHinhDangNhap: TraVeMaXacNhanCuaGoogle
+    ManHinhDangNhap->>XuLyDangNhap: GuiMaXacNhan
+    XuLyDangNhap->>Google: KiemTraMaXacNhan
+    Google-->>XuLyDangNhap: TraVeEmailDaXacMinh
+    XuLyDangNhap->>BangNguoiDung: TimNguoiDungTheoEmail
+    BangNguoiDung-->>XuLyDangNhap: TraVeNguoiDung
+    alt ChuaCoTaiKhoan
+        XuLyDangNhap->>BangNguoiDung: TaoNguoiDungMoi
+    else TaiKhoanBiKhoa
+        XuLyDangNhap-->>ManHinhDangNhap: BaoLoiTaiKhoanBiKhoa
+    end
+    XuLyDangNhap->>XuLyDangNhap: TaoMaTruyCapVaMaGiaHan
+    XuLyDangNhap-->>ManHinhDangNhap: PhanHoiThanhCongKemMa
+    ManHinhDangNhap->>ManHinhDangNhap: LuuMaVaoTrinhDuyet
+    ManHinhDangNhap->>ManHinhDangNhap: ChuyenDenTrangTongQuan

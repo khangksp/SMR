@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <title>So sánh avatar: dựng bằng code ↔ glTF</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #e2e8f0; font: 13px system-ui, sans-serif; }
+      #root { width: 100%; height: 100%; }
+      .cap { position: absolute; top: 8px; width: 50%; text-align: center; font-weight: 700; color: #0f172a; z-index: 2; }
+    </style>
+  </head>
+  <body>
+    <div class="cap" style="left:0">Dựng bằng code</div>
+    <div class="cap" style="left:50%">glTF (Blender)</div>
+    <div id="root"></div>
+    <script type="module" src="./compare.tsx"></script>
+  </body>
+</html>

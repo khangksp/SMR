@@ -1,0 +1,17 @@
+stateDiagram-v2
+    direction LR
+    state "Đang chuẩn bị tài liệu" as CB
+    state "Đã lên lịch" as LL
+    state "Đang diễn ra" as DR
+    state "Đã kết thúc" as KT
+    state "Đã hủy" as HUY
+    [*] --> CB : Thư ký tạo / nhân bản cuộc họp
+    CB --> LL : Toàn bộ tài liệu đã chốt → tự gửi thư mời
+    LL --> DR : Chủ trì bấm Bắt đầu họp
+    DR --> KT : Chủ trì bấm Kết thúc họp
+    DR --> KT : Chủ trì duyệt biên bản
+    CB --> HUY : Chủ trì / Thư ký / Quản trị hủy
+    LL --> HUY : Chủ trì / Thư ký / Quản trị hủy
+    DR --> HUY : Chủ trì / Thư ký / Quản trị hủy
+    KT --> [*]
+    HUY --> [*]

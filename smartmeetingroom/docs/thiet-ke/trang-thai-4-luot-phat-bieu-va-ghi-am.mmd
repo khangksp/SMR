@@ -1,0 +1,26 @@
+stateDiagram-v2
+    state "Lượt phát biểu" as LUOT {
+        state "Đang chờ" as CHO
+        state "Được phát biểu" as DUOC
+        state "Đã phát biểu" as XONG
+        state "Bị từ chối" as TC
+        state "Đã hủy" as HUY
+        [*] --> CHO : Đại biểu đăng ký
+        CHO --> DUOC : Chủ trì cho phép
+        CHO --> TC : Chủ trì từ chối
+        CHO --> HUY : Đại biểu tự hủy
+        DUOC --> XONG : Chủ trì bấm Đã phát biểu
+        DUOC --> HUY : Đại biểu tự hủy
+    }
+    state "Bản ghi âm gửi AI Meeting" as STT {
+        state "Chờ xử lý" as S_CHO
+        state "Đang xử lý" as S_DANG
+        state "Đã có phụ đề" as S_XONG
+        state "Lỗi" as S_LOI
+        [*] --> S_CHO : Tải bản ghi lên
+        S_CHO --> S_DANG : Bắt đầu gửi sang AI Meeting
+        S_DANG --> S_XONG : AI trả về chữ
+        S_DANG --> S_LOI : AI lỗi / không kết nối được
+        S_LOI --> S_CHO : Gửi lại
+    }
+    LUOT --> STT : Tới lượt thì máy người phát biểu tự ghi âm, hết lượt tự tải lên

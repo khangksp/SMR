@@ -1,0 +1,22 @@
+sequenceDiagram
+    actor ThuKy
+    participant ManHinhTaoCuocHop
+    participant XuLyCuocHop
+    participant BangCuocHop
+    participant BangNguoiThamDu
+    ThuKy->>ManHinhTaoCuocHop: TruyCapTrangTaoCuocHop
+    ThuKy->>ManHinhTaoCuocHop: NhapTieuDeThoiGianPhong
+    ThuKy->>ManHinhTaoCuocHop: ChonChuTriThuKyThanhVien
+    ThuKy->>ManHinhTaoCuocHop: NhanNutTaoCuocHop
+    ManHinhTaoCuocHop->>XuLyCuocHop: GuiThongTinCuocHop
+    XuLyCuocHop->>XuLyCuocHop: KiemTraQuyenVaGioiHanTaoHop
+    XuLyCuocHop->>BangCuocHop: KiemTraTrungLichPhongVaChuTri
+    BangCuocHop-->>XuLyCuocHop: TraVeKetQuaKiemTra
+    alt TrungLich
+        XuLyCuocHop-->>ManHinhTaoCuocHop: BaoLoiTrungLich
+    else HopLe
+        XuLyCuocHop->>BangCuocHop: LuuCuocHop
+        XuLyCuocHop->>BangNguoiThamDu: LuuNguoiThamDuVaVaiTro
+        XuLyCuocHop-->>ManHinhTaoCuocHop: PhanHoiTaoThanhCong
+        ManHinhTaoCuocHop->>ManHinhTaoCuocHop: ChuyenDenTrangChiTietCuocHop
+    end

@@ -1,0 +1,112 @@
+erDiagram
+    speaking_request {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        varchar trang_thai
+        int thu_tu
+        datetime requested_at
+        int decided_by FK
+        datetime decided_at
+    }
+    voting_session {
+        int id PK
+        int meeting_id FK
+        varchar tieu_de
+        json cac_lua_chon
+        varchar trang_thai
+        int thoi_luong_giay
+        datetime started_at
+        datetime ended_at
+        int created_by FK
+    }
+    vote {
+        int id PK
+        int voting_session_id FK
+        int user_id FK
+        varchar lua_chon
+        datetime voted_at
+    }
+    mic_state {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        bool is_muted
+        datetime updated_at
+        int updated_by FK
+    }
+    screen_share_session {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        varchar trang_thai
+        datetime started_at
+        datetime ended_at
+    }
+    support_request {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        text noi_dung
+        varchar dia_diem
+        varchar trang_thai
+        int resolved_by FK
+        text resolved_note
+        datetime created_at
+        datetime resolved_at
+    }
+    opinion_poll {
+        int id PK
+        varchar tieu_de
+        text noi_dung
+        json cac_lua_chon
+        bool cho_chon_nhieu
+        bool cho_y_kien_khac
+        bool bi_mat
+        datetime han_chot
+        varchar trang_thai
+        int created_by FK
+        datetime created_at
+        datetime closed_at
+    }
+    opinion_poll_target {
+        int id PK
+        int poll_id FK
+        int user_id FK
+        int don_vi_id FK
+        varchar vai_tro
+    }
+    opinion_poll_vote {
+        int id PK
+        int poll_id FK
+        int user_id FK
+        json lua_chon
+        text y_kien_khac
+        varchar trang_thai
+        datetime created_at
+        datetime submitted_at
+    }
+    user |o--o{ meeting : "created_by"
+    don_vi |o--o{ user : "don_vi_id"
+    user |o--o{ don_vi : "truong_don_vi_user_id"
+    meeting ||--o{ speaking_request : "meeting_id"
+    user ||--o{ speaking_request : "user_id"
+    user |o--o{ speaking_request : "decided_by"
+    meeting ||--o{ voting_session : "meeting_id"
+    user |o--o{ voting_session : "created_by"
+    voting_session ||--o{ vote : "voting_session_id"
+    user ||--o{ vote : "user_id"
+    meeting ||--o{ mic_state : "meeting_id"
+    user ||--o{ mic_state : "user_id"
+    user |o--o{ mic_state : "updated_by"
+    meeting ||--o{ screen_share_session : "meeting_id"
+    user ||--o{ screen_share_session : "user_id"
+    meeting ||--o{ support_request : "meeting_id"
+    user ||--o{ support_request : "user_id"
+    user |o--o{ support_request : "resolved_by"
+    user |o--o{ opinion_poll : "created_by"
+    opinion_poll ||--o{ opinion_poll_target : "poll_id"
+    user |o--o{ opinion_poll_target : "user_id"
+    don_vi |o--o{ opinion_poll_target : "don_vi_id"
+    opinion_poll ||--o{ opinion_poll_vote : "poll_id"
+    user ||--o{ opinion_poll_vote : "user_id"

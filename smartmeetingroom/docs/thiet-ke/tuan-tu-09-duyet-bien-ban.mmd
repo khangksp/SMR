@@ -1,0 +1,22 @@
+sequenceDiagram
+    actor ThuKy
+    actor ChuTri
+    participant ManHinhBienBan
+    participant XuLyBienBan
+    participant BangBienBan
+    participant BangCuocHop
+    participant HeThongEmail
+    ThuKy->>ManHinhBienBan: SuaNoiDungDuThao
+    ThuKy->>ManHinhBienBan: NhanNutGuiDuyet
+    ManHinhBienBan->>XuLyBienBan: GuiYeuCauDuyet
+    XuLyBienBan->>BangBienBan: CapNhatChoDuyet
+    ChuTri->>ManHinhBienBan: XemBienBanVaChonKetQua
+    ManHinhBienBan->>XuLyBienBan: GuiKetQuaDuyet
+    alt DongY
+        XuLyBienBan->>BangBienBan: CapNhatDaDuyet
+        XuLyBienBan->>BangCuocHop: CapNhatDaKetThuc
+        XuLyBienBan->>HeThongEmail: BaoMoiNguoiBienBanDaCongBo
+    else TraVe
+        XuLyBienBan->>BangBienBan: CapNhatDuThao
+    end
+    XuLyBienBan-->>ManHinhBienBan: PhanHoiThanhCong

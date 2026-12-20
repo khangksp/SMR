@@ -1,0 +1,28 @@
+Flask==3.0.3
+Flask-SQLAlchemy==3.1.1
+Flask-JWT-Extended==4.6.0
+Flask-Mail==0.9.1
+Flask-Cors==4.0.1
+Flask-SocketIO==5.3.7
+python-socketio==5.11.3
+PyMySQL==1.1.1
+python-dotenv==1.0.1
+APScheduler==3.10.4
+redis==5.0.8
+# Push notification tới app mobile (FCM) — xem helpers/FCMHelper.py; cần FIREBASE_CREDENTIALS_FILE
+firebase-admin==6.5.0
+# Xác thực Google ID token khi đăng nhập (services/auth.py); cachecontrol để cache chứng chỉ Google
+google-auth==2.40.3
+requests==2.34.2
+cachecontrol==0.14.0
+gunicorn==22.0.0
+eventlet==0.36.1
+pytest==8.3.2
+# Xuất Excel điểm danh (services/attendanceExport.py)
+openpyxl==3.1.5
+dnspython>=2.4
+# Ảnh QR thẻ điểm danh trong thư mời (helpers/QRTokenHelper.py)
+segno==1.6.6
+python-docx==1.1.2
+# Lưu tệp lên Amazon S3 khi chạy trên AWS (helpers/S3Storage.py)
+boto3>=1.35,<2

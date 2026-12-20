@@ -1,0 +1,24 @@
+stateDiagram-v2
+    state "Đang soạn" as SOAN
+    state "Chờ chủ trì duyệt" as CHO_CT
+    state "Đang tham vấn" as THAM_VAN
+    state "Đã nhận góp ý" as GOP_Y
+    state "Chờ duyệt cuối" as DUYET_CUOI
+    state "Đã chốt" as CHOT
+    [*] --> SOAN : Thư ký tải tài liệu lên
+    SOAN --> CHO_CT : Thư ký gửi duyệt
+    CHO_CT --> SOAN : Chủ trì trả về (kèm lý do)
+    CHO_CT --> THAM_VAN : Chủ trì duyệt, gửi xin góp ý
+    CHO_CT --> CHOT : Chủ trì duyệt, chốt luôn (không cần góp ý)
+    THAM_VAN --> GOP_Y : Đơn vị tham vấn gửi góp ý
+    GOP_Y --> DUYET_CUOI : Thư ký hoàn thiện, tải phiên bản mới
+    DUYET_CUOI --> CHOT : Chủ trì duyệt cuối
+    THAM_VAN --> CHOT : Chủ trì chốt nhanh
+    GOP_Y --> CHOT : Chủ trì chốt nhanh
+    DUYET_CUOI --> CHOT : Chủ trì chốt nhanh
+    CHOT --> [*]
+    note right of CHOT
+        Quá hạn nộp: không tải tài liệu mới.
+        Quá hạn duyệt: khóa mọi bước duyệt,
+        chỉ Chủ trì gia hạn (bắt buộc lý do).
+    end note

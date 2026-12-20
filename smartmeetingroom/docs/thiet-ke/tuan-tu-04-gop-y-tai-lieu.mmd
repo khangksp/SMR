@@ -1,0 +1,20 @@
+sequenceDiagram
+    actor DonViThamVan
+    actor ThuKy
+    actor ChuTri
+    participant ManHinhTaiLieu
+    participant XuLyTaiLieu
+    participant BangGopY
+    participant BangTaiLieu
+    DonViThamVan->>ManHinhTaiLieu: MoTaiLieuDangThamVan
+    DonViThamVan->>ManHinhTaiLieu: NhapGopYVaDinhKemTep
+    ManHinhTaiLieu->>XuLyTaiLieu: GuiGopY
+    XuLyTaiLieu->>BangGopY: LuuGopY
+    XuLyTaiLieu->>BangTaiLieu: CapNhatDaNhanGopY
+    ThuKy->>ManHinhTaiLieu: TaiPhienBanDaHoanThien
+    ManHinhTaiLieu->>XuLyTaiLieu: GuiPhienBanMoi
+    XuLyTaiLieu->>BangTaiLieu: LuuPhienBanVaCapNhatChoDuyetCuoi
+    ChuTri->>ManHinhTaiLieu: NhanNutDuyetCuoi
+    ManHinhTaiLieu->>XuLyTaiLieu: GuiDuyetCuoi
+    XuLyTaiLieu->>BangTaiLieu: CapNhatDaChot
+    XuLyTaiLieu-->>ManHinhTaiLieu: PhanHoiThanhCong

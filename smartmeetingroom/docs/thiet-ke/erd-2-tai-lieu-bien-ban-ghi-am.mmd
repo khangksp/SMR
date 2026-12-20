@@ -1,0 +1,123 @@
+erDiagram
+    document {
+        int id PK
+        int meeting_id FK
+        varchar tieu_de
+        varchar file_path
+        int version
+        varchar trang_thai
+        text chair_comment
+        int uploaded_by FK
+        datetime created_at
+        datetime updated_at
+    }
+    document_version {
+        int id PK
+        int document_id FK
+        int version
+        varchar tieu_de
+        varchar file_path
+        int uploaded_by FK
+        datetime created_at
+    }
+    document_feedback {
+        int id PK
+        int document_id FK
+        int don_vi_tham_van_id FK
+        text noi_dung
+        varchar file_path
+        datetime created_at
+    }
+    document_review_log {
+        int id PK
+        int document_id FK
+        int user_id FK
+        varchar hanh_dong
+        text noi_dung
+        int version
+        datetime created_at
+    }
+    meeting_minutes {
+        int id PK
+        int meeting_id FK
+        text noi_dung_chinh
+        text y_kien_thao_luan
+        text ket_luan_chu_tri
+        varchar file_path
+        varchar trang_thai
+        int created_by FK
+        int approved_by FK
+        datetime approved_at
+        datetime created_at
+        datetime updated_at
+    }
+    meeting_recording {
+        int id PK
+        int meeting_id FK
+        varchar file_path
+        int thoi_luong_giay
+        int uploaded_by FK
+        int speaking_request_id FK
+        datetime created_at
+        varchar stt_status
+        text transcript
+        text stt_error
+        int stt_record_id
+        datetime stt_updated_at
+    }
+    speaking_request {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        varchar trang_thai
+        int thu_tu
+        datetime requested_at
+        int decided_by FK
+        datetime decided_at
+    }
+    personal_note {
+        int id PK
+        int meeting_id FK
+        int document_id FK
+        int user_id FK
+        text noi_dung
+        int page_number
+        float pos_x
+        float pos_y
+        float width
+        float height
+        datetime created_at
+        datetime updated_at
+    }
+    opinion {
+        int id PK
+        int meeting_id FK
+        int user_id FK
+        int document_id FK
+        text noi_dung
+        datetime created_at
+    }
+    user |o--o{ meeting : "created_by"
+    meeting ||--o{ document : "meeting_id"
+    user |o--o{ document : "uploaded_by"
+    document ||--o{ document_version : "document_id"
+    user |o--o{ document_version : "uploaded_by"
+    document ||--o{ document_feedback : "document_id"
+    user |o--o{ document_feedback : "don_vi_tham_van_id"
+    document ||--o{ document_review_log : "document_id"
+    user |o--o{ document_review_log : "user_id"
+    meeting ||--o{ meeting_minutes : "meeting_id"
+    user |o--o{ meeting_minutes : "created_by"
+    user |o--o{ meeting_minutes : "approved_by"
+    meeting ||--o{ meeting_recording : "meeting_id"
+    user |o--o{ meeting_recording : "uploaded_by"
+    speaking_request |o--o{ meeting_recording : "speaking_request_id"
+    meeting ||--o{ speaking_request : "meeting_id"
+    user ||--o{ speaking_request : "user_id"
+    user |o--o{ speaking_request : "decided_by"
+    meeting ||--o{ personal_note : "meeting_id"
+    document |o--o{ personal_note : "document_id"
+    user ||--o{ personal_note : "user_id"
+    meeting ||--o{ opinion : "meeting_id"
+    user ||--o{ opinion : "user_id"
+    document |o--o{ opinion : "document_id"

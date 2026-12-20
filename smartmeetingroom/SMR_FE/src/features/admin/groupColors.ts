@@ -1,0 +1,20 @@
+/** Màu nhãn theo nhóm thao tác — nhìn lướt là biết dòng nào thuộc mảng nào. */
+export const GROUP_COLOR: Record<string, string> = {
+  CUOC_HOP: "red",
+  THANH_PHAN: "geekblue",
+  DIEM_DANH: "cyan",
+  TAI_LIEU: "blue",
+  NGHI_SU: "purple",
+  PHAT_BIEU: "magenta",
+  BIEU_QUYET: "volcano",
+  Y_KIEN: "lime",
+  BIEN_BAN: "gold",
+  CONG_VIEC: "green",
+  GHI_AM: "orange",
+  HO_TRO: "default",
+  LAY_Y_KIEN: "lime",
+  PHONG_HOP: "default",
+  QUAN_TRI: "red",
+  TAI_KHOAN: "default",
+  BAO_MAT: "volcano",
+};

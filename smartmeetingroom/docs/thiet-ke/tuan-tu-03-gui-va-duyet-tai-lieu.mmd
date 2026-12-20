@@ -1,0 +1,34 @@
+sequenceDiagram
+    actor ThuKy
+    actor ChuTri
+    participant ManHinhTaiLieu
+    participant XuLyTaiLieu
+    participant BangTaiLieu
+    participant BangCuocHop
+    participant HeThongEmail
+    ThuKy->>ManHinhTaiLieu: ChonTepVaTaiLen
+    ManHinhTaiLieu->>XuLyTaiLieu: GuiTepTaiLieu
+    XuLyTaiLieu->>XuLyTaiLieu: KiemTraHanNopVaLoaiTep
+    XuLyTaiLieu->>BangTaiLieu: LuuTaiLieuDangSoan
+    ThuKy->>ManHinhTaiLieu: NhanNutGuiChuTriDuyet
+    ManHinhTaiLieu->>XuLyTaiLieu: GuiYeuCauDuyet
+    XuLyTaiLieu->>BangTaiLieu: CapNhatChoChuTriDuyet
+    XuLyTaiLieu->>HeThongEmail: BaoChuTriCoTaiLieuChoDuyet
+    ChuTri->>ManHinhTaiLieu: XemTaiLieuVaChonKetQua
+    ManHinhTaiLieu->>XuLyTaiLieu: GuiKetQuaDuyet
+    XuLyTaiLieu->>XuLyTaiLieu: KiemTraHanDuyet
+    alt CanXinGopY
+        XuLyTaiLieu->>BangTaiLieu: CapNhatDangThamVan
+        XuLyTaiLieu->>HeThongEmail: BaoDonViThamVanGopY
+    else ChotLuon
+        XuLyTaiLieu->>BangTaiLieu: CapNhatDaChot
+    else TraVe
+        XuLyTaiLieu->>BangTaiLieu: CapNhatDangSoanKemLyDo
+        XuLyTaiLieu->>HeThongEmail: BaoThuKyTaiLieuBiTraVe
+    end
+    XuLyTaiLieu->>BangTaiLieu: KiemTraMoiTaiLieuDaChot
+    opt TatCaDaChot
+        XuLyTaiLieu->>BangCuocHop: CapNhatDaLenLich
+        XuLyTaiLieu->>HeThongEmail: GuiThuMoiChoTungNguoi
+    end
+    XuLyTaiLieu-->>ManHinhTaiLieu: PhanHoiThanhCong

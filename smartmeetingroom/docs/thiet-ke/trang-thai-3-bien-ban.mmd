@@ -1,0 +1,11 @@
+stateDiagram-v2
+    direction LR
+    state "Dự thảo" as DU_THAO
+    state "Chờ duyệt" as CHO_DUYET
+    state "Đã duyệt (công bố)" as DA_DUYET
+    [*] --> DU_THAO : Thư ký soạn tay hoặc tạo từ AI
+    DU_THAO --> DU_THAO : Thư ký sửa / tạo lại từ AI
+    DU_THAO --> CHO_DUYET : Thư ký gửi duyệt
+    CHO_DUYET --> DU_THAO : Chủ trì trả về
+    CHO_DUYET --> DA_DUYET : Chủ trì duyệt → báo + email cho mọi người
+    DA_DUYET --> [*]

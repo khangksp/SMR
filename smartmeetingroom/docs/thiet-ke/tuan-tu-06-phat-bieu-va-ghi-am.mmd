@@ -1,0 +1,34 @@
+sequenceDiagram
+    actor ThanhVien
+    actor ChuTri
+    participant ManHinhCuocHop
+    participant XuLyPhatBieu
+    participant XuLyGhiAm
+    participant BangPhatBieu
+    participant BangGhiAm
+    participant AIMeeting
+    ThanhVien->>ManHinhCuocHop: NhanNutDangKyPhatBieu
+    ManHinhCuocHop->>XuLyPhatBieu: GuiDangKyPhatBieu
+    XuLyPhatBieu->>BangPhatBieu: LuuLuotDangCho
+    XuLyPhatBieu-->>ManHinhCuocHop: CapNhatHangChoPhatBieu
+    ChuTri->>ManHinhCuocHop: NhanNutChoPhatBieu
+    ManHinhCuocHop->>XuLyPhatBieu: GuiQuyetDinh
+    XuLyPhatBieu->>BangPhatBieu: CapNhatDuocPhatBieu
+    XuLyPhatBieu-->>ManHinhCuocHop: BaoToiLuotPhatBieu
+    ManHinhCuocHop->>ManHinhCuocHop: TuBatMicroVaGhiAm
+    ChuTri->>ManHinhCuocHop: NhanNutDaPhatBieu
+    ManHinhCuocHop->>XuLyPhatBieu: GuiKetThucLuot
+    XuLyPhatBieu->>BangPhatBieu: CapNhatDaPhatBieu
+    XuLyPhatBieu-->>ManHinhCuocHop: BaoHetLuot
+    ManHinhCuocHop->>ManHinhCuocHop: TuDungGhiAm
+    alt BanGhiKhongCoTieng
+        ManHinhCuocHop->>ManHinhCuocHop: BaoMicroKhongThuDuocTieng
+    else BanGhiCoTieng
+        ManHinhCuocHop->>XuLyGhiAm: TaiBanGhiKemMaLuotPhatBieu
+        XuLyGhiAm->>BangGhiAm: LuuBanGhiChoXuLy
+        XuLyGhiAm-->>ManHinhCuocHop: PhanHoiDaNhan
+        XuLyGhiAm->>AIMeeting: GuiBanGhiKemTenNguoiNoi
+        AIMeeting-->>XuLyGhiAm: TraVeVanBan
+        XuLyGhiAm->>BangGhiAm: LuuVanBanDaCoPhuDe
+        XuLyGhiAm-->>ManHinhCuocHop: CapNhatTabGhiAm
+    end

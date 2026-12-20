@@ -1,0 +1,2 @@
+# Script chạy trong container Linux: luôn giữ xuống dòng LF, kể cả khi clone trên Windows (core.autocrlf=true)
+*.sh text eol=lf

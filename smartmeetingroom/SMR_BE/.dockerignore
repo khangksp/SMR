@@ -1,0 +1,14 @@
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+.env.*
+!.env.example
+uploads/
+mail_outbox/
+tests/
+firebase-*.json
+secrets/
+serviceAccount*.json

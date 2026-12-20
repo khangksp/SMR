@@ -1,0 +1,22 @@
+sequenceDiagram
+    actor ThanhVien
+    participant ManHinhTV
+    participant ManHinhQuetQR
+    participant XuLyDiemDanh
+    participant BangNguoiThamDu
+    loop Moi4Giay
+        ManHinhTV->>XuLyDiemDanh: LayDuLieuPhongHop
+        XuLyDiemDanh-->>ManHinhTV: TraVeSiSoVaMaQR45Giay
+    end
+    ThanhVien->>ManHinhQuetQR: MoAppVaQuetMaQR
+    ManHinhQuetQR->>XuLyDiemDanh: GuiMaQR
+    XuLyDiemDanh->>XuLyDiemDanh: KiemTraMaQR
+    alt MaHetHanHoacSai
+        XuLyDiemDanh-->>ManHinhQuetQR: BaoLoiMaKhongHopLe
+    else DiemDanhDaKhoa
+        XuLyDiemDanh-->>ManHinhQuetQR: BaoLoiDiemDanhDaKhoa
+    else HopLe
+        XuLyDiemDanh->>BangNguoiThamDu: CapNhatCoMatTaiPhong
+        XuLyDiemDanh-->>ManHinhQuetQR: BaoDiemDanhThanhCong
+        XuLyDiemDanh->>XuLyDiemDanh: PhatCapNhatSiSoChoMoiNguoi
+    end

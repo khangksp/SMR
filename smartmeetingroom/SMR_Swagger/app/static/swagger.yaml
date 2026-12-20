@@ -1,0 +1,4421 @@
+openapi: 3.0.0
+info:
+  title: BDU Smart Meeting Room API (SMR_BE)
+  description: >
+    Tài liệu API cho hệ thống BDU Smart Meeting Room (SMR).
+  version: 1.0.0
+servers:
+  - url: https://cds.bdu.edu.vn/app_smr # Địa chỉ triển khai chính thức (qua Gateway/reverse proxy) - đổi cho khớp môi trường thật
+  - url: http://192.168.69.62:5000 # SMR_BE chạy trực tiếp khi phát triển (PORT trong .env của SMR_BE)
+
+tags:
+  - name: Quản trị
+    description: Người quản trị, trưởng đơn vị
+  - name: Hệ thống
+    description: Health-check
+  - name: Auth
+    description: Đăng nhập Google, lấy JWT nội bộ
+  - name: Người dùng
+    description: Tìm người dùng phục vụ UI chọn người
+  - name: Phòng họp
+    description: Quản lý phòng họp vật lý và sơ đồ chỗ ngồi mặc định của phòng
+  - name: Cuộc họp
+    description: CRUD cuộc họp + vòng đời trạng thái (bắt đầu/kết thúc/huỷ)
+  - name: Người tham dự
+    description: Thành phần tham dự, vai trò, phản hồi lời mời
+  - name: Chương trình họp
+    description: Agenda items (multipart vì có thể kèm file)
+  - name: Tài liệu
+    description: Luồng soạn thảo - duyệt - tham vấn - chốt tài liệu cuộc họp
+  - name: Sơ đồ chỗ ngồi
+    description: Sơ đồ chỗ ngồi riêng của 1 cuộc họp
+  - name: Thông báo
+    description: Thông báo trong hệ thống của user hiện tại
+  - name: Điểm danh
+    description: Điểm danh
+  - name: Ghi chú cá nhân
+    description: Ghi chú riêng tư của từng user, có thể ghim lên trang tài liệu
+  - name: Đăng ký phát biểu
+    description: Hàng chờ đăng ký phát biểu trong cuộc họp
+  - name: Chia sẻ màn hình
+    description: Chỉ lưu trạng thái/quyền, không xử lý luồng video thật (WebRTC do FE tự lo)
+  - name: Mic
+    description: Trạng thái mic của người tham dự
+  - name: Ghi âm
+    description: Upload file ghi âm cuộc họp đã hoàn tất
+  - name: Biểu quyết
+    description: Biểu quyết điện tử theo phiên, chỉ áp dụng cuộc họp CO_BIEU_QUYET
+  - name: Biên bản
+    description: Soạn thảo và duyệt biên bản cuộc họp
+  - name: Tra cứu tổng hợp
+    description: Gom toàn bộ dữ liệu 1 cuộc họp trong 1 lần gọi
+  - name: Ý kiến
+    description: Ý kiến chung của participant trong cuộc họp (không gắn luồng duyệt tài liệu)
+  - name: Yêu cầu hỗ trợ
+    description: "Gửi/xử lý yêu cầu hỗ trợ hậu cần trong cuộc họp"
+  - name: Đơn vị
+    description: Danh sách đơn vị (khoa, phòng ban)
+  - name: AI Meeting
+    description: >
+      Tích hợp AI Meeting (chuyển giọng nói thành văn bản, sinh biên bản .docx) và Hệ thống báo cáo
+      thông minh (BCTM, nhiệm vụ RACI). Chỉ Chủ trì / Thư ký của cuộc họp. Thông báo lỗi không chứa
+      địa chỉ dịch vụ nội bộ.
+  - name: Camera
+    description: >
+      Camera thật của phòng. BE kéo luồng RTSP và trả MJPEG; tài khoản camera chỉ nằm ở .env của BE.
+      Xem bằng vé ngắn hạn (?t=) xin từ GET /meetings/{id}/camera.
+  - name: Lấy ý kiến
+    description: Lấy ý kiến ngoài cuộc họp (phiếu hỏi gửi người / đơn vị)
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: >
+        `Authorization: Bearer <access_token>` — access_token lấy từ response của
+        `POST /auth/google`. Access token sống ngắn (JWT_ACCESS_TOKEN_EXPIRES); hết hạn thì gọi
+        `POST /auth/refresh` với `Authorization: Bearer <refresh_token>` để lấy cặp mới (refresh token
+        cũ bị thu hồi ngay). `POST /auth/logout` thu hồi cả hai.
+
+  parameters:
+    PollId:
+      name: poll_id
+      in: path
+      required: true
+      schema: { type: integer }
+      description: ID phiếu lấy ý kiến
+    CameraTicket:
+      name: t
+      in: query
+      required: true
+      schema: { type: string }
+      description: Vé xem camera (hết hạn sau ~10 phút), lấy từ GET /meetings/{meeting_id}/camera
+    MeetingId:
+      name: meeting_id
+      in: path
+      required: true
+      schema: { type: integer }
+      description: ID cuộc họp
+    RoomId:
+      name: room_id
+      in: path
+      required: true
+      schema: { type: integer }
+    ParticipantId:
+      name: participant_id
+      in: path
+      required: true
+      schema: { type: integer }
+    AgendaItemId:
+      name: item_id
+      in: path
+      required: true
+      schema: { type: integer }
+    DocumentId:
+      name: document_id
+      in: path
+      required: true
+      schema: { type: integer }
+    DocumentVersionId:
+      name: version_id
+      in: path
+      required: true
+      schema: { type: integer }
+    DocumentFeedbackId:
+      name: feedback_id
+      in: path
+      required: true
+      schema: { type: integer }
+    SeatingAssignmentId:
+      name: assignment_id
+      in: path
+      required: true
+      schema: { type: integer }
+    NotificationId:
+      name: notification_id
+      in: path
+      required: true
+      schema: { type: integer }
+    NoteId:
+      name: note_id
+      in: path
+      required: true
+      schema: { type: integer }
+    SpeakingRequestId:
+      name: request_id
+      in: path
+      required: true
+      schema: { type: integer }
+    ScreenShareSessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: integer }
+    VotingSessionId:
+      name: session_id
+      in: path
+      required: true
+      schema: { type: integer }
+    RecordingId:
+      name: recording_id
+      in: path
+      required: true
+      schema: { type: integer }
+    SupportRequestId:
+      name: request_id
+      in: path
+      required: true
+      schema: { type: integer }
+
+  responses:
+    TooManyRequests:
+      description: "Gọi quá nhiều lần trong thời gian ngắn (code RATE_LIMITED)"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    Forbidden:
+      description: "Không đủ quyền (FORBIDDEN / ROLE_NOT_ALLOWED / GUEST_NOT_ALLOWED / NOT_MEETING_PARTICIPANT)"
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+    BadRequest:
+      description: >
+        Lỗi input / sai vai trò trong cuộc họp / sai luồng trạng thái — đọc `message` để hiển thị
+        cho user.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { status: error, message: "Bạn không có quyền thực hiện thao tác này trong cuộc họp.", status_code: 400 }
+    Unauthorized:
+      description: Thiếu/sai/hết hạn JWT.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { status: error, message: "Missing Authorization Header", status_code: 401 }
+    NotFound:
+      description: >
+        Không tìm thấy resource. Một số route trả 404 thay vì 400 khi user không phải participant,
+        để không lộ việc cuộc họp/tài nguyên đó có tồn tại hay không.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { status: error, message: "Không tìm thấy cuộc họp.", status_code: 404 }
+    ServerError:
+      description: Lỗi hệ thống — không phải lỗi do FE.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/ErrorResponse" }
+          example: { status: error, message: "Đã xảy ra lỗi.", status_code: 500 }
+
+  schemas:
+    InkStroke:
+      type: object
+      properties:
+        tool: { type: string, enum: [pen, highlighter] }
+        color: { type: string, example: "#DC2626" }
+        width: { type: number, example: 0.0035 }
+        points: { type: array, items: { type: array, items: { type: number }, minItems: 2, maxItems: 2 }, example: [[0.1, 0.2], [0.15, 0.22]] }
+    InkPage:
+      type: object
+      properties:
+        page_number: { type: integer, example: 1 }
+        version: { type: integer, example: 1 }
+        strokes: { type: array, items: { $ref: "#/components/schemas/InkStroke" } }
+        updated_at: { type: string, format: date-time, nullable: true }
+    ErrorResponse:
+      type: object
+      properties:
+        status: { type: string, example: error }
+        message: { type: string }
+        status_code: { type: integer }
+
+    User:
+      type: object
+      description: >
+        Hồ sơ đầy đủ — chỉ trả cho CHÍNH người đăng nhập (/auth/me). Danh sách tìm người và thông tin
+        người tham dự dùng UserPublic (không có số điện thoại, ngày tạo, trạng thái khoá).
+      properties:
+        id: { type: integer, example: 1 }
+        email: { type: string, example: a@bdu.edu.vn }
+        ho_va_ten: { type: string }
+        so_dien_thoai: { type: string, nullable: true }
+        don_vi_id: { type: integer, nullable: true }
+        don_vi: { $ref: "#/components/schemas/DonVi" }
+        is_active: { type: boolean }
+        is_guest: { type: boolean, description: "Email ngoài GOOGLE_ALLOWED_DOMAINS → tài khoản khách" }
+        created_at: { type: string, format: date-time }
+
+    UserPublic:
+      type: object
+      properties:
+        id: { type: integer }
+        email: { type: string }
+        ho_va_ten: { type: string }
+        don_vi_id: { type: integer, nullable: true }
+        don_vi: { $ref: "#/components/schemas/DonVi" }
+        is_guest: { type: boolean }
+
+    DonVi:
+      type: object
+      nullable: true
+      description: "Tài khoản khách chỉ nhận id + ten_don_vi"
+      properties:
+        id: { type: integer }
+        ten_don_vi: { type: string }
+        truong_don_vi_user_id: { type: integer, nullable: true }
+        truong_don_vi:
+          type: object
+          nullable: true
+          properties: { id: { type: integer }, ho_va_ten: { type: string } }
+        created_at: { type: string, format: date-time }
+
+    Room:
+      type: object
+      properties:
+        id: { type: integer }
+        ten_phong: { type: string }
+        suc_chua: { type: integer, minimum: 1 }
+        vi_tri: { type: string }
+        trang_thai: { type: string, enum: [SAN_SANG, DANG_SU_DUNG, BAO_TRI] }
+        ghi_chu: { type: string, nullable: true }
+        seat_layout:
+          type: object
+          nullable: true
+          description: "JSON tự do, FE tự định nghĩa cấu trúc, vd { seats: [{ id, label, side }] }. Khách không nhận trường này."
+        mo_hinh_3d: { type: string, nullable: true, enum: [a1, isrc], description: "Cảnh 3D dựng sẵn ở web" }
+        has_camera: { type: boolean }
+        camera_calib: { type: object, nullable: true, description: "Kết quả căn camera thật khớp phòng 3D" }
+        camera_url:
+          type: string
+          nullable: true
+          description: "CHỈ người quản trị phòng (ROOM_ADMIN_EMAILS) nhận. rtsp/http(s), không chứa mật khẩu; host phải khai ở CAMERA_CREDENTIALS / CAMERA_ALLOWED_HOSTS"
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    Meeting:
+      type: object
+      properties:
+        id: { type: integer }
+        tieu_de: { type: string }
+        thoi_gian_bat_dau: { type: string, format: date-time }
+        thoi_gian_ket_thuc: { type: string, format: date-time, nullable: true }
+        dia_diem: { type: string, nullable: true }
+        room_id: { type: integer, nullable: true }
+        loai_cuoc_hop: { type: string, enum: [CO_BIEU_QUYET, KHONG_BIEU_QUYET] }
+        trang_thai:
+          type: string
+          enum: [DANG_CHUAN_BI_TAI_LIEU, DA_LEN_LICH, DANG_DIEN_RA, DA_KET_THUC, DA_HUY]
+        room:
+          type: object
+          nullable: true
+          properties:
+            id: { type: integer }
+            ten_phong: { type: string }
+            vi_tri: { type: string }
+            mo_hinh_3d: { type: string, nullable: true }
+            has_camera: { type: boolean }
+            camera_calib: { type: object, nullable: true }
+        ai_meeting_id: { type: string, example: SMR-40, description: "Mã sự kiện bên AI Meeting/BCTM (mặc định SMR-<id>)" }
+        han_nop_tai_lieu: { type: string, format: date-time, nullable: true }
+        han_duyet_tai_lieu: { type: string, format: date-time, nullable: true }
+        khoa_diem_danh: { type: boolean }
+        created_by: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    MeetingParticipant:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        user_id: { type: integer }
+        roles:
+          type: array
+          items:
+            type: string
+            enum: [CHU_TRI, THU_KY, DON_VI_THAM_VAN, THANH_VIEN, HO_TRO_DIEU_HANH]
+        invite_status: { type: string, enum: [CHO_PHAN_HOI, DA_CHAP_NHAN, TU_CHOI] }
+        attendance_status: { type: string, enum: [CHUA_DIEM_DANH, CO_MAT, VANG_MAT] }
+        hinh_thuc_tham_du: { type: string, enum: [TRUC_TIEP, TRUC_TUYEN] }
+        ly_do_vang_mat: { type: string, nullable: true }
+        checked_in_at: { type: string, format: date-time, nullable: true }
+        user: { $ref: "#/components/schemas/UserPublic" }
+
+    AttendanceStats:
+      type: object
+      properties:
+        meeting_id: { type: integer }
+        total: { type: integer }
+        by_status:
+          type: object
+          properties:
+            CHUA_DIEM_DANH: { type: integer }
+            CO_MAT: { type: integer }
+            VANG_MAT: { type: integer }
+        participants:
+          type: array
+          items: { $ref: "#/components/schemas/MeetingParticipant" }
+
+    AgendaItem:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        thu_tu: { type: integer }
+        tieu_de: { type: string }
+        mo_ta: { type: string, nullable: true }
+        thoi_luong_phut: { type: integer, nullable: true }
+        nguoi_trinh_bay_user_id: { type: integer, nullable: true }
+        nguoi_trinh_bay:
+          allOf: [{ $ref: "#/components/schemas/User" }]
+          nullable: true
+        file_path:
+          type: string
+          nullable: true
+          description: Đường dẫn tương đối trên server, chỉ tham khảo - tải qua GET .../file
+
+    DocumentFeedback:
+      type: object
+      properties:
+        id: { type: integer }
+        document_id: { type: integer }
+        don_vi_tham_van_id: { type: integer, nullable: true }
+        noi_dung: { type: string, nullable: true }
+        file_path: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    DocumentVersion:
+      type: object
+      description: Snapshot 1 phiên bản CŨ đã bị revise() thay thế
+      properties:
+        id: { type: integer }
+        document_id: { type: integer }
+        version: { type: integer }
+        tieu_de: { type: string }
+        file_path: { type: string }
+        uploaded_by: { type: integer, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    Document:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        tieu_de: { type: string }
+        file_path: { type: string }
+        version: { type: integer }
+        trang_thai:
+          type: string
+          enum: [DANG_SOAN, CHO_CHU_TRI_DUYET, DANG_THAM_VAN, DA_NHAN_GOP_Y, CHO_DUYET_CUOI, DA_CHOT]
+        chair_comment:
+          type: string
+          nullable: true
+          description: Lý do Chủ trì từ chối ở lần chair-review gần nhất, bị ghi đè mỗi lần review kế tiếp
+        uploaded_by: { type: integer, nullable: true }
+        feedbacks:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentFeedback" }
+        previous_versions:
+          type: array
+          items: { $ref: "#/components/schemas/DocumentVersion" }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SeatingAssignment:
+      type: object
+      properties:
+        id: { type: integer }
+        seating_chart_id: { type: integer }
+        user_id: { type: integer }
+        vi_tri: { type: string, example: A1 }
+        user: { $ref: "#/components/schemas/User" }
+
+    SeatingChart:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        layout:
+          type: object
+          nullable: true
+          description: "JSON tự do do FE định nghĩa, hiện dùng { seats: [{ id, label }] }"
+        assignments:
+          type: array
+          items: { $ref: "#/components/schemas/SeatingAssignment" }
+
+    Notification:
+      type: object
+      properties:
+        id: { type: integer }
+        user_id: { type: integer }
+        meeting_id: { type: integer, nullable: true }
+        loai: { type: string, enum: [THU_MOI, NHAC_LICH, TAI_LIEU_CHOT, BIEN_BAN_CONG_BO, BIEN_BAN_DUYET, YEU_CAU_HO_TRO, BAT_DAU_HOP, THAY_DOI_LICH, HUY_HOP, TAI_LIEU, LAY_Y_KIEN, GIAO_VIEC] }
+        noi_dung: { type: string }
+        du_lieu:
+          type: object
+          nullable: true
+          description: >
+            Chỗ cần mở khi bấm vào thông báo — cùng dữ liệu với push FCM, vd
+            {"type": "TASK_ASSIGNED", "task_id": 26, "meeting_id": 81} (TASK_ASSIGNED / TASK_DEADLINE /
+            TASK_DONE / TASK_DEADLINE_CHANGED) hay {"type": "LAY_Y_KIEN", "poll_id": 3}. null = chỉ cần meeting_id.
+        is_read: { type: boolean }
+        created_at: { type: string, format: date-time }
+
+    PersonalNote:
+      type: object
+      description: >
+        Ghi chú riêng của user, chỉ chính chủ mới xem/sửa/xoá được. Nếu width/height null thì là
+        ghim 1 điểm; có giá trị thì là tô vùng chữ nhật (pos_x/pos_y là góc trên-trái), toạ độ tính
+        tương đối 0..1 theo kích thước trang để không phụ thuộc zoom.
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        document_id: { type: integer, nullable: true }
+        user_id: { type: integer }
+        noi_dung: { type: string }
+        page_number: { type: integer, nullable: true }
+        pos_x: { type: number, nullable: true }
+        pos_y: { type: number, nullable: true }
+        width: { type: number, nullable: true }
+        height: { type: number, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    SpeakingRequest:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        user_id: { type: integer }
+        trang_thai: { type: string, enum: [DANG_CHO, DA_CHAP_NHAN, TU_CHOI, DA_HUY, DA_PHAT_BIEU] }
+        thu_tu: { type: integer, nullable: true }
+        requested_at: { type: string, format: date-time }
+        decided_by: { type: integer, nullable: true }
+        decided_at: { type: string, format: date-time, nullable: true }
+        luot_duyet: { type: integer, nullable: true, description: "Số thứ tự Chủ trì duyệt trong cuộc họp" }
+        luot: { type: integer, nullable: true, description: "Người đã duyệt: lượt nói theo thứ tự duyệt (1 = đang nói)" }
+        dang_phat_bieu: { type: boolean, description: "Đang giữ micro (lượt 1); người duyệt sau chờ tới lượt" }
+        cho_nguoi: { type: string, nullable: true, description: "Tên người đang nói mà người này phải đợi" }
+        user: { $ref: "#/components/schemas/User" }
+
+    ScreenShareSession:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        user_id: { type: integer }
+        trang_thai: { type: string, enum: [ACTIVE, ENDED] }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time, nullable: true }
+
+    MicState:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        user_id: { type: integer }
+        is_muted: { type: boolean }
+        updated_at: { type: string, format: date-time }
+        updated_by: { type: integer, nullable: true }
+
+    MeetingRecording:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        file_path: { type: string }
+        thoi_luong_giay: { type: integer, nullable: true }
+        uploaded_by: { type: integer, nullable: true }
+        speaking_request_id: { type: integer, nullable: true, description: "Bản ghi tự động của 1 lượt phát biểu" }
+        stt_status: { type: string, nullable: true, enum: [CHO_XU_LY, DANG_XU_LY, HOAN_THANH, LOI, TAT] }
+        transcript: { type: string, nullable: true, description: "Văn bản AI Meeting trả về" }
+        stt_error: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+
+    VotingSession:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        tieu_de: { type: string }
+        cac_lua_chon:
+          type: array
+          items: { type: string }
+          minItems: 2
+        trang_thai: { type: string, enum: [DANG_DIEN_RA, DA_KET_THUC] }
+        thoi_luong_giay: { type: integer, default: 60 }
+        started_at: { type: string, format: date-time }
+        ended_at: { type: string, format: date-time, nullable: true }
+        created_by: { type: integer, nullable: true }
+
+    VotingResults:
+      type: object
+      properties:
+        session: { $ref: "#/components/schemas/VotingSession" }
+        tally:
+          type: object
+          additionalProperties: { type: integer }
+          example: { "Đồng ý": 3, "Không đồng ý": 1 }
+        total_votes: { type: integer }
+
+    MeetingMinutes:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        noi_dung_chinh: { type: string, nullable: true }
+        y_kien_thao_luan: { type: string, nullable: true }
+        ket_luan_chu_tri: { type: string, nullable: true }
+        file_path: { type: string, nullable: true }
+        trang_thai: { type: string, enum: [DU_THAO, CHO_DUYET, DA_DUYET] }
+        created_by: { type: integer, nullable: true }
+        approved_by: { type: integer, nullable: true }
+        approved_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+
+    MeetingMinutesFull:
+      type: object
+      description: >
+        Thông tin cuộc họp + thành phần tham dự KHÔNG lưu trùng trong biên bản, được ghép trực
+        tiếp từ Meeting/MeetingParticipant lúc đọc.
+      properties:
+        meeting: { $ref: "#/components/schemas/Meeting" }
+        participants:
+          type: array
+          items: { $ref: "#/components/schemas/MeetingParticipant" }
+        minutes:
+          allOf: [{ $ref: "#/components/schemas/MeetingMinutes" }]
+          nullable: true
+
+    SupportRequest:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        user_id: { type: integer }
+        noi_dung: { type: string, example: "Máy chiếu không lên hình" }
+        dia_diem: { type: string, nullable: true, example: "Phòng A1" }
+        trang_thai: { type: string, enum: [CHO_XU_LY, DA_XU_LY, DA_HUY] }
+        resolved_by: { type: integer, nullable: true }
+        resolved_note: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        user: { $ref: "#/components/schemas/User" }
+        resolver:
+          allOf: [{ $ref: "#/components/schemas/User" }]
+          nullable: true
+
+    Opinion:
+      type: object
+      properties:
+        id: { type: integer }
+        meeting_id: { type: integer }
+        user_id: { type: integer }
+        document_id: { type: integer, nullable: true }
+        noi_dung: { type: string }
+        created_at: { type: string, format: date-time }
+        user: { $ref: "#/components/schemas/User" }
+
+    AiMeetingStatus:
+      type: object
+      properties:
+        enabled: { type: boolean }
+        ai_meeting_id: { type: string, example: SMR-40 }
+        ai_meeting_id_custom: { type: string, nullable: true }
+        recording_counts:
+          type: object
+          additionalProperties: { type: integer }
+          example: { HOAN_THANH: 3, LOI: 0 }
+        stt_meeting:
+          type: object
+          nullable: true
+          properties:
+            id_cuoc_hop: { type: string }
+            so_luot_noi: { type: integer }
+            nguoi_noi: { type: array, items: { type: string } }
+            tong_segments: { type: integer }
+        stt_error: { type: string, nullable: true, description: "Thông báo chung, không lộ địa chỉ dịch vụ" }
+
+    RaciPerson:
+      type: object
+      nullable: true
+      properties:
+        ho_va_ten: { type: string }
+        chuc_vu: { type: string }
+        ma_tai_khoan: { type: string }
+
+    BctmTasks:
+      type: object
+      properties:
+        tasks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: integer }
+              cong_viec: { type: string }
+              trich_dan: { type: string }
+              thoi_han: { type: string, nullable: true }
+              da_giao: { type: boolean }
+              R: { $ref: "#/components/schemas/RaciPerson" }
+              A: { $ref: "#/components/schemas/RaciPerson" }
+              C: { $ref: "#/components/schemas/RaciPerson" }
+              I: { $ref: "#/components/schemas/RaciPerson" }
+        assigned_blocks:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string }
+              section: { type: string }
+              text: { type: string }
+              cong_viec: { type: string }
+              thoi_han: { type: string, nullable: true }
+
+    CameraTicketData:
+      type: object
+      properties:
+        available: { type: boolean }
+        reason: { type: string, description: "Khi available=false" }
+        stream_url: { type: string, example: "/api/v1/rooms/2/camera/stream?t=2.1793000000.ab12" }
+        snapshot_url: { type: string }
+        expires_at: { type: integer, description: Unix time }
+
+    DeadlineLog:
+      type: object
+      properties:
+        id: { type: integer }
+        han_nop_cu: { type: string, format: date-time, nullable: true }
+        han_nop_moi: { type: string, format: date-time, nullable: true }
+        han_duyet_cu: { type: string, format: date-time, nullable: true }
+        han_duyet_moi: { type: string, format: date-time, nullable: true }
+        ly_do: { type: string }
+        changed_by: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    DeviceToken:
+      type: object
+      properties:
+        id: { type: integer }
+        token: { type: string }
+        platform: { type: string, enum: [android, ios] }
+        created_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+
+    OpinionPoll:
+      type: object
+      properties:
+        id: { type: integer }
+        tieu_de: { type: string }
+        noi_dung: { type: string, nullable: true }
+        cac_lua_chon: { type: array, items: { type: string } }
+        cho_chon_nhieu: { type: boolean }
+        cho_y_kien_khac: { type: boolean, description: "Người được hỏi được thêm lựa chọn mới (ai cũng chọn được)" }
+        lua_chon_them:
+          type: array
+          description: "Lựa chọn do người được hỏi thêm vào, kèm ai thêm"
+          items:
+            type: object
+            properties:
+              lua_chon: { type: string }
+              user_id: { type: integer }
+              ho_va_ten: { type: string, nullable: true }
+        bi_mat: { type: boolean, description: "Biểu quyết mật = ẩn danh: ai cũng thấy số phiếu, không ai (kể cả người tạo) thấy ai chọn gì" }
+        han_chot: { type: string, format: date-time, nullable: true }
+        trang_thai: { type: string, enum: [DANG_MO, DA_DONG] }
+        created_by: { type: integer }
+        created_at: { type: string, format: date-time }
+
+    OpinionPollInput:
+      type: object
+      required: [tieu_de, cac_lua_chon]
+      properties:
+        tieu_de: { type: string }
+        noi_dung: { type: string }
+        cac_lua_chon: { type: array, items: { type: string }, minItems: 2 }
+        cho_chon_nhieu: { type: boolean }
+        cho_y_kien_khac: { type: boolean }
+        bi_mat: { type: boolean }
+        han_chot: { type: string, format: date-time }
+        nguoi_cho_y_kien_ids: { type: array, items: { type: integer } }
+        don_vi_cho_y_kien_ids: { type: array, items: { type: integer }, description: "Hỏi qua trưởng đơn vị" }
+        nguoi_theo_doi_ids: { type: array, items: { type: integer } }
+
+    OpinionPollVote:
+      type: object
+      properties:
+        id: { type: integer }
+        poll_id: { type: integer }
+        user_id: { type: integer }
+        lua_chon: { type: array, items: { type: string } }
+        y_kien_khac: { type: string, nullable: true }
+        trang_thai: { type: string, enum: [NHAP, DA_GUI] }
+        submitted_at: { type: string, format: date-time, nullable: true }
+
+    MeetingSummary:
+      type: object
+      description: Gom toàn bộ dữ liệu 1 cuộc họp, dùng cho màn hình "Xem lại cuộc họp"
+      properties:
+        meeting: { $ref: "#/components/schemas/Meeting" }
+        agenda_items:
+          type: array
+          items: { $ref: "#/components/schemas/AgendaItem" }
+        documents:
+          type: array
+          items: { $ref: "#/components/schemas/Document" }
+        participants:
+          type: array
+          items: { $ref: "#/components/schemas/MeetingParticipant" }
+        voting_results:
+          type: array
+          items: { $ref: "#/components/schemas/VotingResults" }
+        my_notes:
+          type: array
+          items: { $ref: "#/components/schemas/PersonalNote" }
+          description: Chỉ ghi chú của chính user gọi API
+        minutes:
+          allOf: [{ $ref: "#/components/schemas/MeetingMinutes" }]
+          nullable: true
+
+security:
+  - bearerAuth: []
+
+paths:
+  /api/v1/health:
+    get:
+      summary: Health-check
+      tags: [Hệ thống]
+      security: []
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, properties: { status: { type: string, example: ok } } }
+                  status_code: { type: integer, example: 200 }
+
+  /api/v1/auth/google:
+    post:
+      summary: Đăng nhập bằng Google ID token (nguồn đăng nhập DUY NHẤT, giới hạn domain @bdu.edu.vn)
+      description: >
+        User được tự động tạo ở lần đăng nhập Google đầu tiên. Sai domain / token không hợp lệ /
+        email chưa verify trả 400.
+      tags: [Auth]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id_token]
+              properties:
+                id_token: { type: string, description: Google ID token lấy từ Google Identity Services phía FE }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    type: object
+                    properties:
+                      access_token: { type: string }
+                      user: { $ref: "#/components/schemas/User" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/auth/me:
+    get:
+      summary: Lấy thông tin user hiện tại từ JWT
+      tags: [Auth]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/User" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    patch:
+      summary: Cập nhật hồ sơ của chính mình (tự gán đơn vị)
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                don_vi_id: { type: integer, nullable: true, description: "null để bỏ gán" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/User" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/users:
+    get:
+      summary: Tìm người dùng (phục vụ UI chọn người)
+      description: >
+        Chỉ người điều hành tra được: quản trị (ROOM_ADMIN_EMAILS) hoặc người đang là Chủ trì / Thư ký
+        ở ít nhất một cuộc họp; tài khoản khách và sinh viên thường nhận 403. Chỉ trả user is_active = true,
+        dạng rút gọn (không số điện thoại). Tối đa 20 dòng mỗi lần (200 khi lọc theo don_vi_id), 60 lượt/phút/người.
+      tags: [Người dùng]
+      parameters:
+        - name: search
+          in: query
+          schema: { type: string }
+          description: Lọc theo tên/email, chứa chuỗi
+        - name: limit
+          in: query
+          schema: { type: integer, default: 20, maximum: 20 }
+        - name: don_vi_id
+          in: query
+          schema: { type: integer }
+          description: Lấy cả đơn vị (chọn cả đơn vị khi mời họp)
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/UserPublic" } }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/rooms/availability:
+    get:
+      summary: Phòng nào bận trong một khung giờ
+      description: >
+        Dùng cho form tạo/sửa cuộc họp: xổ danh sách phòng là thấy ngay phòng Trống/Bận. Cùng luật trùng giờ với
+        kiểm tra ROOM_BUSY khi tạo họp (họp chưa huỷ/kết thúc; không ghi giờ kết thúc thì tính 2 giờ).
+        Quyền: tài khoản email trường (người lập cuộc họp).
+      tags: [Phòng họp]
+      parameters:
+        - { name: start, in: query, required: true, schema: { type: string, format: date-time } }
+        - { name: end, in: query, required: false, description: "Bỏ trống = start + 2 giờ", schema: { type: string, format: date-time } }
+        - { name: exclude_meeting_id, in: query, required: false, description: "Đang sửa cuộc họp này thì không tính nó", schema: { type: integer } }
+      responses:
+        "200":
+          description: "busy: {room_id: cuộc họp đang chiếm} — phòng không có trong đó là trống"
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    type: object
+                    properties:
+                      busy:
+                        type: object
+                        additionalProperties:
+                          type: object
+                          properties:
+                            meeting_id: { type: integer }
+                            tieu_de: { type: string }
+                            trang_thai: { type: string }
+                            thoi_gian_bat_dau: { type: string, format: date-time }
+                            thoi_gian_ket_thuc: { type: string, format: date-time }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/admin/admins:
+    get:
+      summary: Danh sách quản trị viên
+      description: "Quyền: quản trị viên. `from_config = true` là người khai báo trong ROOM_ADMIN_EMAILS, không gỡ được trên web."
+      tags: [Quản trị]
+      responses:
+        "200": { description: Thành công }
+  /api/v1/admin/admins/{user_id}:
+    parameters:
+      - { name: user_id, in: path, required: true, schema: { type: integer } }
+    put:
+      summary: Thêm quản trị viên
+      description: "Quyền: quản trị viên. Tài khoản khách không làm quản trị viên được."
+      tags: [Quản trị]
+      responses:
+        "200": { description: Thành công }
+    delete:
+      summary: Gỡ quyền quản trị
+      description: "Quyền: quản trị viên. Không tự gỡ chính mình, không gỡ người khai báo trong cấu hình."
+      tags: [Quản trị]
+      responses:
+        "200": { description: Thành công }
+  /api/v1/admin/don-vi/{don_vi_id}/head:
+    parameters:
+      - { name: don_vi_id, in: path, required: true, schema: { type: integer } }
+    put:
+      summary: Gán hoặc bỏ trưởng đơn vị
+      description: "Quyền: quản trị viên. `user_id` rỗng là bỏ trống."
+      tags: [Quản trị]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id: { type: integer, nullable: true }
+      responses:
+        "200": { description: Thành công }
+  /api/v1/rooms:
+    get:
+      summary: Danh sách phòng họp
+      tags: [Phòng họp]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/Room" } }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tạo phòng họp
+      tags: [Phòng họp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ten_phong, suc_chua, vi_tri]
+              properties:
+                ten_phong: { type: string }
+                suc_chua: { type: integer, minimum: 1 }
+                vi_tri: { type: string }
+                trang_thai: { type: string, enum: [SAN_SANG, DANG_SU_DUNG, BAO_TRI], default: SAN_SANG }
+                ghi_chu: { type: string }
+      responses:
+        "201":
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Room" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/rooms/{room_id}:
+    put:
+      summary: Cập nhật phòng họp
+      tags: [Phòng họp]
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ten_phong, suc_chua, vi_tri]
+              properties:
+                ten_phong: { type: string }
+                suc_chua: { type: integer, minimum: 1 }
+                vi_tri: { type: string }
+                trang_thai: { type: string, enum: [SAN_SANG, DANG_SU_DUNG, BAO_TRI] }
+                ghi_chu: { type: string }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Room" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Xoá phòng họp
+      tags: [Phòng họp]
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true, example: null }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/rooms/{room_id}/seat-layout:
+    put:
+      summary: Cập nhật sơ đồ chỗ ngồi MẶC ĐỊNH của phòng
+      description: >
+        Khi 1 cuộc họp gắn với phòng này (Meeting.room_id) và chưa từng thiết lập sơ đồ riêng, sơ
+        đồ này được copy sẵn vào cuộc họp.
+      tags: [Phòng họp]
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                layout:
+                  type: object
+                  description: "JSON tự do, FE tự định nghĩa cấu trúc, vd { seats: [{ id, label, side }] }"
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Room" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings:
+    get:
+      summary: Danh sách cuộc họp mà user hiện tại đang tham dự
+      description: >
+        Không phân trang thì mỗi cuộc họp kèm `toi` — phần của chính người xem (null nếu không tham dự):
+        vai_tro (mảng vai trò), phan_hoi (CHO_PHAN_HOI / DA_CHAP_NHAN / TU_CHOI), hinh_thuc
+        (TRUC_TIEP / TRUC_TUYEN), diem_danh. App dùng để dựng trang chủ kiểu lịch họp.
+      tags: [Cuộc họp]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/Meeting"
+                        - type: object
+                          properties:
+                            toi:
+                              type: object
+                              nullable: true
+                              properties:
+                                vai_tro: { type: array, items: { type: string } }
+                                phan_hoi: { type: string, example: CHO_PHAN_HOI }
+                                hinh_thuc: { type: string, example: TRUC_TIEP }
+                                diem_danh: { type: string, example: CHUA_DIEM_DANH }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tạo cuộc họp
+      description: >
+        chu_tri_user_id tự động thành CHU_TRI. thu_ky_user_ids bổ nhiệm Thư ký ngay lúc lập cuộc
+        họp: bỏ trống thì người tạo là THU_KY như trước; truyền danh sách thì những người đó là
+        THU_KY còn người tạo lùi về THANH_VIEN (vẫn nằm trong danh sách tham dự). Ai vừa giữ
+        THU_KY vừa là chu_tri_user_id thì giữ cả 2 vai trò. thanh_vien_user_ids /
+        don_vi_tham_van_user_ids là mảng user_id, optional.
+        Mọi tài khoản email trường còn hoạt động được tạo (tài khoản khách thì không). Chống lạm dụng:
+        tối đa MEETING_CREATE_LIMIT_PER_HOUR cuộc/giờ (429), MAX_ACTIVE_MEETINGS_PER_USER cuộc chưa kết thúc,
+        dài tối đa MAX_MEETING_HOURS giờ, đặt trước tối đa MAX_BOOK_AHEAD_DAYS ngày, mời tối đa
+        MAX_PARTICIPANTS_PER_MEETING người, tiêu đề ≤ 200 ký tự. Trùng phòng / trùng chủ trì → 409.
+      tags: [Cuộc họp]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tieu_de, thoi_gian_bat_dau, chu_tri_user_id]
+              properties:
+                tieu_de: { type: string }
+                thoi_gian_bat_dau: { type: string, format: date-time, example: "2026-08-20T09:00:00" }
+                thoi_gian_ket_thuc: { type: string, format: date-time, nullable: true }
+                dia_diem: { type: string, nullable: true }
+                room_id: { type: integer, nullable: true }
+                loai_cuoc_hop: { type: string, enum: [CO_BIEU_QUYET, KHONG_BIEU_QUYET], default: KHONG_BIEU_QUYET }
+                chu_tri_user_id: { type: integer }
+                thu_ky_user_ids: { type: array, items: { type: integer } }
+                thanh_vien_user_ids: { type: array, items: { type: integer } }
+                don_vi_tham_van_user_ids: { type: array, items: { type: integer } }
+                han_nop_tai_lieu: { type: string, format: date-time, description: "Bỏ trống: mặc định theo cấu hình" }
+                han_duyet_tai_lieu: { type: string, format: date-time }
+                khong_co_tai_lieu:
+                  type: boolean
+                  description: "true = họp không có tài liệu: không đặt hạn tài liệu, tạo xong gửi thư mời ngay (trạng thái DA_LEN_LICH)"
+      responses:
+        "201":
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}:
+    get:
+      summary: Chi tiết cuộc họp
+      description: "Quyền: participant"
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    put:
+      summary: Cập nhật cuộc họp
+      description: "Quyền: THU_KY. Chặn khi cuộc họp đã DA_HUY hoặc DA_KET_THUC."
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tieu_de: { type: string }
+                thoi_gian_bat_dau: { type: string, format: date-time }
+                thoi_gian_ket_thuc: { type: string, format: date-time, nullable: true }
+                dia_diem: { type: string, nullable: true }
+                room_id: { type: integer, nullable: true }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Huỷ cuộc họp
+      description: "Quyền: THU_KY hoặc CHU_TRI. Chuyển trang_thai sang DA_HUY."
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/start:
+    post:
+      summary: Chủ trì hoặc Thư ký bắt đầu cuộc họp (DA_LEN_LICH -> DANG_DIEN_RA)
+      description: "Quyền: CHU_TRI / THU_KY. Lưu `bat_dau_thuc_te`. Lỗi 400 nếu cuộc họp không ở trạng thái DA_LEN_LICH."
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/end:
+    post:
+      summary: Chủ trì hoặc Thư ký kết thúc cuộc họp (DANG_DIEN_RA -> DA_KET_THUC)
+      description: >
+        Quyền: CHU_TRI / THU_KY. Lỗi 400 nếu cuộc họp không ở trạng thái DANG_DIEN_RA. Độc lập với duyệt
+        biên bản (chair-review biên bản cũng có thể chuyển sang DA_KET_THUC).
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants:
+    get:
+      summary: Danh sách người tham dự
+      description: "Quyền: participant"
+      tags: [Người tham dự]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/MeetingParticipant" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Thêm 1 role cho 1 người vào cuộc họp
+      description: >
+        Quyền: THU_KY hoặc CHU_TRI. Nếu user đã có mặt, role mới được CỘNG THÊM vào roles hiện có
+        (không ghi đè). 400 nếu user đã có role này rồi.
+      tags: [Người tham dự]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, role]
+              properties:
+                user_id: { type: integer }
+                role: { type: string, enum: [CHU_TRI, THU_KY, DON_VI_THAM_VAN, THANH_VIEN, HO_TRO_DIEU_HANH] }
+      responses:
+        "201":
+          description: Đã thêm
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/respond:
+    post:
+      summary: Phản hồi lời mời tham dự (chính mình)
+      tags: [Người tham dự]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [DA_CHAP_NHAN, TU_CHOI] }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/{participant_id}/assist-role:
+    put:
+      summary: Gán/bỏ quyền tạm thời HO_TRO_DIEU_HANH cho 1 người tham dự
+      description: >
+        Quyền: CHU_TRI. Không đụng roles khác của người đó, không tự gán cho chính Chủ trì (400
+        nếu cố gán cho chính mình).
+      tags: [Người tham dự]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/ParticipantId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [granted]
+              properties:
+                granted: { type: boolean }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/{participant_id}/roles/{role}:
+    put:
+      summary: Chủ trì giao vai Chủ trì / Thư ký cho người này
+      description: >
+        Mỗi cuộc họp có ĐÚNG MỘT Chủ trì và ĐÚNG MỘT Thư ký (một người có thể kiêm cả hai). Chỉ Chủ trì gọi được;
+        người đang giữ vai bỏ vai (hết vai thì về THANH_VIEN). role chỉ nhận CHU_TRI hoặc THU_KY; không giao cho tài
+        khoản khách; giao Chủ trì thì kiểm tra người nhận không chủ trì cuộc họp khác trùng giờ.
+      tags: [Người tham dự]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { name: participant_id, in: path, required: true, schema: { type: integer } }
+        - { name: role, in: path, required: true, schema: { type: string, enum: [CHU_TRI, THU_KY] } }
+      responses:
+        "200":
+          description: Người nhận vai sau khi cập nhật
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Bỏ 1 vai trò của người tham dự
+      description: >
+        Quyền: THU_KY hoặc CHU_TRI. Người đó VẪN ở lại cuộc họp, chỉ mất đúng vai trò này; bỏ hết
+        vai thì lùi về THANH_VIEN. Chặn (400, code INVALID_STATE) nếu đó là người giữ THU_KY /
+        CHU_TRI cuối cùng của cuộc họp. Chuyển giao Thư ký/Chủ trì: bổ nhiệm người kế nhiệm bằng
+        POST /participants trước, rồi mới bỏ vai của người cũ.
+      tags: [Người tham dự]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/ParticipantId" }
+        - name: role
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [CHU_TRI, THU_KY, DON_VI_THAM_VAN, THANH_VIEN, HO_TRO_DIEU_HANH]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/{participant_id}:
+    delete:
+      summary: Xoá 1 người khỏi cuộc họp
+      description: >
+        Quyền: THU_KY. Chỉ xoá được khi invite_status còn CHO_PHAN_HOI (đã phản hồi thì giữ lại
+        làm dữ liệu). Cũng chặn nếu xoá sẽ làm cuộc họp mất người giữ vai trò THU_KY/CHU_TRI
+        cuối cùng.
+      tags: [Người tham dự]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/ParticipantId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true, example: null }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/agenda-items:
+    get:
+      summary: Danh sách chương trình họp
+      description: "Quyền: participant"
+      tags: [Chương trình họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/AgendaItem" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Thêm mục chương trình họp
+      description: >
+        Quyền: THU_KY. multipart/form-data vì có thể kèm file. nguoi_trinh_bay_user_id phải là 1
+        participant của chính cuộc họp này (400 nếu không phải).
+      tags: [Chương trình họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [tieu_de]
+              properties:
+                tieu_de: { type: string }
+                thu_tu: { type: integer, default: 0 }
+                mo_ta: { type: string }
+                thoi_luong_phut: { type: integer }
+                nguoi_trinh_bay_user_id: { type: integer }
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Đã thêm
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/AgendaItem" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/agenda-items/{item_id}:
+    put:
+      summary: Cập nhật mục chương trình họp (partial update)
+      description: >
+        Quyền: THU_KY. Gửi file thì THAY THẾ file cũ; gửi nguoi_trinh_bay_user_id rỗng để bỏ chọn.
+      tags: [Chương trình họp]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/AgendaItemId" }
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                tieu_de: { type: string }
+                thu_tu: { type: integer }
+                mo_ta: { type: string }
+                thoi_luong_phut: { type: integer }
+                nguoi_trinh_bay_user_id: { type: integer }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/AgendaItem" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Xoá mục chương trình họp
+      description: "Quyền: THU_KY"
+      tags: [Chương trình họp]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/AgendaItemId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true, example: null }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/agenda-items/{item_id}/file:
+    get:
+      summary: Tải file đính kèm mục chương trình họp
+      description: "Quyền: participant. 404 nếu mục này không có file. Trả binary, không phải JSON envelope."
+      tags: [Chương trình họp]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/AgendaItemId" }
+      responses:
+        "200":
+          description: File binary
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents:
+    get:
+      summary: Danh sách tài liệu cuộc họp
+      description: "Quyền: participant"
+      tags: [Tài liệu]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/Document" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tải lên tài liệu mới (trạng thái khởi tạo DANG_SOAN)
+      description: "Quyền: THU_KY"
+      tags: [Tài liệu]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [tieu_de, file]
+              properties:
+                tieu_de: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}:
+    get:
+      summary: Chi tiết tài liệu (kèm feedbacks + previous_versions)
+      description: "Quyền: participant"
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/file:
+    get:
+      summary: Tải/xem file gốc (phiên bản hiện hành) của tài liệu
+      description: "Quyền: participant. Trả binary + header Content-Disposition, không phải JSON envelope."
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      responses:
+        "200":
+          description: File binary
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/versions/{version_id}/file:
+    get:
+      summary: Tải file của 1 phiên bản CŨ (xem previous_versions trong Document)
+      description: "Quyền: participant"
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+        - { $ref: "#/components/parameters/DocumentVersionId" }
+      responses:
+        "200":
+          description: File binary
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/feedback/{feedback_id}/file:
+    get:
+      summary: Tải file đính kèm của 1 góp ý tham vấn
+      description: "Quyền: participant. 404 nếu góp ý đó không có file."
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+        - { $ref: "#/components/parameters/DocumentFeedbackId" }
+      responses:
+        "200":
+          description: File binary
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/submit:
+    post:
+      summary: Gửi tài liệu cho Chủ trì duyệt (DANG_SOAN -> CHO_CHU_TRI_DUYET)
+      description: "Quyền: THU_KY"
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/chair-review:
+    post:
+      summary: Chủ trì duyệt sơ bộ tài liệu
+      description: >
+        Quyền: CHU_TRI. approved=false -> về lại DANG_SOAN. approved=true -> DANG_THAM_VAN, trừ khi
+        skip_consultation=true thì chốt luôn DA_CHOT (Chủ trì có toàn quyền bỏ qua tham vấn với
+        cuộc họp của mình). Khi kết quả là DA_CHOT và toàn bộ tài liệu cuộc họp đã DA_CHOT, hệ
+        thống tự động gửi thư mời cho mọi người tham dự và chuyển Meeting.trang_thai sang
+        DA_LEN_LICH.
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+                comment: { type: string, nullable: true, description: Lý do khi từ chối }
+                skip_consultation: { type: boolean, default: false }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/force-finalize:
+    post:
+      summary: Chủ trì chốt tài liệu NGAY LẬP TỨC ở bất kỳ giai đoạn nào sau duyệt sơ bộ
+      description: >
+        Quyền: CHU_TRI. Chỉ áp dụng khi tài liệu đang DANG_THAM_VAN / DA_NHAN_GOP_Y / CHO_DUYET_CUOI
+        (400 nếu không). Không cần chờ đơn vị tham vấn phản hồi hay Thư ký hoàn thiện lại — Chủ trì
+        có toàn quyền với cuộc họp của mình. Cũng kích hoạt gửi thư mời tự động như chair-review/
+        final-approve nếu khiến toàn bộ tài liệu cuộc họp đạt DA_CHOT.
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/feedback:
+    post:
+      summary: Gửi góp ý tham vấn cho tài liệu
+      description: >
+        Quyền: DON_VI_THAM_VAN. Chỉ khi tài liệu đang DANG_THAM_VAN (400 nếu không). Chuyển tài
+        liệu sang DA_NHAN_GOP_Y.
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                noi_dung: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "201":
+          description: Đã gửi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/DocumentFeedback" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/revise:
+    post:
+      summary: Thư ký hoàn thiện lại tài liệu sau góp ý (DA_NHAN_GOP_Y -> CHO_DUYET_CUOI)
+      description: >
+        Quyền: THU_KY. Chỉ khi tài liệu đang DA_NHAN_GOP_Y (400 nếu không). Có file mới thì version
+        +1, file cũ được lưu vào previous_versions (không mất).
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                tieu_de: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/final-approve:
+    post:
+      summary: Chủ trì chốt tài liệu (CHO_DUYET_CUOI -> DA_CHOT)
+      description: >
+        Quyền: CHU_TRI. Khi toàn bộ tài liệu của cuộc họp đạt DA_CHOT, hệ thống tự động gửi thư mời
+        (email + Notification) cho mọi người tham dự và chuyển Meeting.trang_thai sang DA_LEN_LICH.
+      tags: [Tài liệu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Document" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/seating-chart:
+    get:
+      summary: Lấy sơ đồ chỗ ngồi (tự tạo rỗng nếu chưa có, nạp sẵn seat_layout của Room nếu Meeting có room_id)
+      description: "Quyền: participant"
+      tags: [Sơ đồ chỗ ngồi]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SeatingChart" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    put:
+      summary: Cập nhật layout sơ đồ chỗ ngồi
+      description: "Quyền: THU_KY"
+      tags: [Sơ đồ chỗ ngồi]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                layout:
+                  type: object
+                  description: "JSON tự do, không validate cấu trúc; FE hiện dùng { seats: [{ id, label }] }"
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SeatingChart" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/seating-chart/assignments:
+    post:
+      summary: Gán 1 người vào 1 vị trí ngồi
+      description: >
+        Quyền: THU_KY. user_id phải là 1 participant của chính cuộc họp này (400 nếu không). vi_tri
+        được BE tự strip() khoảng trắng thừa. 400 nếu vị trí đã có người khác ngồi.
+      tags: [Sơ đồ chỗ ngồi]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, vi_tri]
+              properties:
+                user_id: { type: integer }
+                vi_tri: { type: string, example: A1 }
+      responses:
+        "201":
+          description: Đã gán
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SeatingAssignment" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/seating-chart/assignments/{assignment_id}:
+    delete:
+      summary: Bỏ gán 1 vị trí ngồi
+      description: "Quyền: THU_KY"
+      tags: [Sơ đồ chỗ ngồi]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/SeatingAssignmentId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true, example: null }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/notifications:
+    get:
+      summary: Danh sách thông báo của user hiện tại
+      tags: [Thông báo]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/Notification" } }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/notifications/{notification_id}/read:
+    post:
+      summary: Đánh dấu 1 thông báo đã đọc
+      tags: [Thông báo]
+      parameters: [{ $ref: "#/components/parameters/NotificationId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Notification" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance:
+    get:
+      summary: Thống kê điểm danh tổng hợp
+      description: "Quyền: participant"
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/AttendanceStats" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/check-in:
+    post:
+      summary: Tự điểm danh hoặc báo vắng
+      description: >
+        Thành viên chỉ tự báo CO_MAT được khi dự trực tuyến (hinh_thuc_tham_du = TRUC_TUYEN). Dự tại phòng thì
+        người điều hành quét thẻ hoặc điểm danh hộ; CHU_TRI / THU_KY / HO_TRO_DIEU_HANH tự xác nhận được cho mình.
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [CO_MAT, VANG_MAT] }
+                hinh_thuc_tham_du: { type: string, enum: [TRUC_TIEP, TRUC_TUYEN], nullable: true }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/participants/{participant_id}:
+    put:
+      summary: Điểm danh thay 1 người khác
+      description: "Quyền: CHU_TRI / THU_KY / HO_TRO_DIEU_HANH"
+      tags: [Điểm danh]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/ParticipantId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [CO_MAT, VANG_MAT] }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/bulk:
+    put:
+      summary: Điểm danh thay NHIỀU người 1 lượt
+      description: >
+        Quyền: CHU_TRI / THU_KY / HO_TRO_DIEU_HANH. Chỉ hỗ trợ CO_MAT/VANG_MAT.
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [participant_ids, status]
+              properties:
+                participant_ids: { type: array, items: { type: integer } }
+                status: { type: string, enum: [CO_MAT, VANG_MAT] }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/MeetingParticipant" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/ink:
+    get:
+      summary: Nét vẽ tay / tô sáng của chính mình trên tài liệu (app mobile)
+      description: >
+        Riêng từng người, theo phiên bản HIỆN TẠI của tài liệu (Thư ký tải phiên bản mới thì nét cũ không
+        hiện lên trang mới). Toạ độ điểm tương đối theo trang 0..1, width tương đối theo bề rộng trang.
+      tags: [Ghi chú cá nhân]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+      responses:
+        "200":
+          description: Danh sách trang có nét vẽ
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/InkPage" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { description: Không thuộc cuộc họp }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: Không tìm thấy tài liệu }
+  /api/v1/meetings/{meeting_id}/documents/{document_id}/ink/{page_number}:
+    put:
+      summary: Ghi đè toàn bộ nét vẽ của 1 trang (rỗng = xoá hết nét trang đó)
+      description: >
+        Tối đa 400 nét/trang, 1500 điểm/nét, 60000 điểm/trang. tool = pen | highlighter, color dạng #RRGGBB,
+        width trong (0, 0.08]. Toạ độ được làm tròn 4 số lẻ.
+      tags: [Ghi chú cá nhân]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/DocumentId" }
+        - { name: page_number, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                strokes: { type: array, items: { $ref: "#/components/schemas/InkStroke" } }
+      responses:
+        "200":
+          description: Trang sau khi lưu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/InkPage" }
+                  status_code: { type: integer, example: 200 }
+        "400": { description: Dữ liệu nét vẽ không hợp lệ }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { description: Không tìm thấy tài liệu }
+  /api/v1/meetings/{meeting_id}/notes:
+    get:
+      summary: Danh sách ghi chú của chính user gọi API
+      tags: [Ghi chú cá nhân]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - name: document_id
+          in: query
+          schema: { type: integer }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/PersonalNote" } }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tạo ghi chú
+      tags: [Ghi chú cá nhân]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noi_dung]
+              properties:
+                noi_dung: { type: string }
+                document_id: { type: integer, nullable: true, description: "Phải là tài liệu của CHÍNH cuộc họp này (sai → 400)" }
+                page_number: { type: integer, nullable: true }
+                pos_x: { type: number, nullable: true }
+                pos_y: { type: number, nullable: true }
+                width: { type: number, nullable: true }
+                height: { type: number, nullable: true }
+      responses:
+        "201":
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/PersonalNote" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/notes/{note_id}:
+    put:
+      summary: Cập nhật ghi chú (chỉ chính chủ)
+      tags: [Ghi chú cá nhân]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/NoteId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noi_dung]
+              properties:
+                noi_dung: { type: string }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/PersonalNote" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Xoá ghi chú (chỉ chính chủ)
+      tags: [Ghi chú cá nhân]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/NoteId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true, example: null }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/speaking-requests:
+    get:
+      summary: Hàng chờ đăng ký phát biểu (sắp theo thời gian đăng ký)
+      description: "Quyền: participant"
+      tags: [Đăng ký phát biểu]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/SpeakingRequest" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Đăng ký phát biểu
+      description: >
+        Khuyến nghị FE dùng Socket.IO (`speaking_register`) cho màn hình hàng chờ thay vì polling
+        REST, để nhận cập nhật realtime `speaking_queue_updated`.
+      tags: [Đăng ký phát biểu]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "201":
+          description: Đã đăng ký
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SpeakingRequest" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/speaking-requests/{request_id}/cancel:
+    post:
+      summary: Huỷ đăng ký phát biểu (chính chủ, chỉ khi đang DANG_CHO)
+      tags: [Đăng ký phát biểu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/SpeakingRequestId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SpeakingRequest" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/speaking-requests/{request_id}/decide:
+    post:
+      summary: Chủ trì chấp nhận/từ chối yêu cầu phát biểu
+      tags: [Đăng ký phát biểu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/SpeakingRequestId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SpeakingRequest" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/speaking-requests/{request_id}/mark-spoken:
+    post:
+      summary: Chủ trì đánh dấu đã phát biểu
+      tags: [Đăng ký phát biểu]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/SpeakingRequestId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SpeakingRequest" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/screen-share:
+    get:
+      summary: Phiên chia sẻ màn hình đang active (hoặc null)
+      description: "Quyền: participant. Backend chỉ lưu trạng thái/quyền, không xử lý luồng video thật."
+      tags: [Chia sẻ màn hình]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    allOf: [{ $ref: "#/components/schemas/ScreenShareSession" }]
+                    nullable: true
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/screen-share/start:
+    post:
+      summary: Bắt đầu chia sẻ màn hình
+      description: "Quyền: CHU_TRI. Không truyền target_user_id = Chủ trì tự share."
+      tags: [Chia sẻ màn hình]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                target_user_id: { type: integer, nullable: true }
+      responses:
+        "201":
+          description: Đã bắt đầu
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/ScreenShareSession" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/screen-share/{session_id}/stop:
+    post:
+      summary: Dừng chia sẻ màn hình
+      description: "Quyền: chủ phiên hoặc CHU_TRI"
+      tags: [Chia sẻ màn hình]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/ScreenShareSessionId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/ScreenShareSession" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/mic-states:
+    get:
+      summary: Danh sách trạng thái mic của mọi người trong cuộc họp
+      description: "Quyền: participant"
+      tags: [Mic]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/MicState" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    put:
+      summary: Đổi trạng thái mic
+      description: >
+        Không truyền target_user_id = tự đổi mic mình (bất kỳ participant nào). Đổi mic người khác
+        cần quyền CHU_TRI.
+      tags: [Mic]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [is_muted]
+              properties:
+                target_user_id: { type: integer, nullable: true }
+                is_muted: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MicState" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/recordings:
+    get:
+      summary: Danh sách file đã ghi âm
+      description: "Quyền: participant"
+      tags: [Ghi âm]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/MeetingRecording" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tải lên file ghi âm cuộc họp đã hoàn tất
+      description: >
+        Quyền: THU_KY hoặc CHU_TRI. Nhận file ghi âm ĐÃ HOÀN TẤT (không phải streaming) — thiết
+        bị/FE tự ghi âm rồi upload khi xong.
+      tags: [Ghi âm]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                thoi_luong_giay: { type: integer }
+      responses:
+        "201":
+          description: Đã tải lên
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingRecording" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/recordings/{recording_id}/file:
+    get:
+      summary: Tải/phát file ghi âm gốc
+      description: "Quyền: participant. Trả binary."
+      tags: [Ghi âm]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/RecordingId" }
+      responses:
+        "200":
+          description: File binary
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/voting-sessions:
+    get:
+      summary: Danh sách phiên biểu quyết của cuộc họp
+      description: "Quyền: participant"
+      tags: [Biểu quyết]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/VotingSession" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Mở phiên biểu quyết mới
+      description: >
+        Quyền: CHU_TRI. Chỉ áp dụng Meeting.loai_cuoc_hop = CO_BIEU_QUYET. Mỗi cuộc họp chỉ 1 phiên
+        đang mở tại 1 thời điểm (400 nếu đã có phiên DANG_DIEN_RA). Phiên tự động đóng khi hết
+        thoi_luong_giay (server-side timer, không cần FE gọi API đóng).
+      tags: [Biểu quyết]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tieu_de, cac_lua_chon]
+              properties:
+                tieu_de: { type: string }
+                cac_lua_chon: { type: array, items: { type: string }, minItems: 2 }
+                thoi_luong_giay: { type: integer, default: 60 }
+      responses:
+        "201":
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/VotingSession" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/voting-sessions/{session_id}/results:
+    get:
+      summary: Kết quả tổng hợp của 1 phiên biểu quyết
+      description: "Quyền: participant"
+      tags: [Biểu quyết]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/VotingSessionId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/VotingResults" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/voting-sessions/{session_id}/vote:
+    post:
+      summary: Biểu quyết (vote lại sẽ GHI ĐÈ lựa chọn cũ)
+      tags: [Biểu quyết]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/VotingSessionId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lua_chon]
+              properties:
+                lua_chon: { type: string, description: Phải khớp 1 trong cac_lua_chon của phiên }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/VotingResults" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/voting-sessions/{session_id}/close:
+    post:
+      summary: Đóng sớm phiên biểu quyết thủ công
+      description: "Quyền: CHU_TRI"
+      tags: [Biểu quyết]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/VotingSessionId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/VotingResults" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/minutes/editor:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    get:
+      summary: Trang Soạn biên bản (biên bản chia đoạn, người dự họp, thông tin cuộc họp)
+      description: "Quyền: CHU_TRI / THU_KY. `blocks` = null là chưa nạp. `can_edit` chỉ đúng với Thư ký khi biên bản còn dự thảo."
+      tags: [Biên bản]
+      responses:
+        "200": { description: Thành công }
+    put:
+      summary: Lưu biên bản đã sửa và gán người
+      description: "Quyền: THU_KY, khi biên bản còn dự thảo. Người được gán phải thuộc cuộc họp, vai trò R/A/C/I, chỉ gán vào đoạn nội dung. Tên người lấy từ hệ thống."
+      tags: [Biên bản]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [blocks]
+              properties:
+                meta:
+                  type: object
+                  description: "Phần đầu, phần cuối theo mẫu (tuỳ chọn, chỉ gửi trường muốn đổi): co_quan, don_vi, so_hieu, dia_danh_ngay, tieu_de, phu_de, ket_thuc, chuc_danh_trai, ky_trai, chuc_danh_phai, ky_phai, noi_nhan."
+                  additionalProperties: { type: string }
+                blocks:
+                  type: array
+                  items:
+                    type: object
+                    required: [loai, text]
+                    properties:
+                      id: { type: string }
+                      loai: { type: string, enum: [tieu_de, noi_dung, bang, ky_thuat] }
+                      section: { type: string, nullable: true }
+                      trong_ket_luan: { type: boolean }
+                      text: { type: string }
+                      html:
+                        type: string
+                        nullable: true
+                        description: Đoạn có định dạng (b, i, u, s, br, span màu chữ/tô sáng). Máy chủ lọc thẻ lạ và lấy lại text từ đây.
+                      cong_viec: { type: string }
+                      thoi_han: { type: string, format: date, nullable: true }
+                      assignees:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            user_id: { type: integer }
+                            vai_tro: { type: string, enum: [R, A, C, I] }
+      responses:
+        "200": { description: Thành công }
+  /api/v1/meetings/{meeting_id}/minutes/editor/import:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      summary: Nạp biên bản vào trang Soạn biên bản
+      description: "Quyền: THU_KY. `ai`: lấy biên bản AI Meeting soạn từ các lượt nói rồi cắt thành đoạn (có thể mất khoảng nửa phút); `blank`: khung trống. Phần thời gian, địa điểm, thành phần tham dự luôn dựng từ dữ liệu cuộc họp. Ghi đè bản đang soạn."
+      tags: [Biên bản]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                source: { type: string, enum: [ai, blank], default: ai }
+      responses:
+        "200": { description: Thành công }
+  /api/v1/tasks/mine:
+    get:
+      summary: Công việc của tôi (người thực hiện R hoặc chịu trách nhiệm A)
+      description: "Việc sinh ra khi Chủ trì duyệt biên bản, từ các đoạn có gắn người ở trang Soạn biên bản. Chưa xong lên trước, hạn gần lên trước. `qua_han` tính theo ngày giờ Việt Nam."
+      tags: [Công việc]
+      parameters:
+        - in: query
+          name: trang_thai
+          description: Lọc, cách nhau dấu phẩy
+          schema: { type: string, example: "CHUA_LAM,DANG_LAM" }
+      responses:
+        "200": { description: Danh sách công việc }
+  /api/v1/tasks/managed:
+    get:
+      summary: Việc của các cuộc họp tôi làm Chủ trì / Thư ký
+      description: "Cho trang Công việc (web) và tab Công việc → Tôi theo dõi (app): theo dõi tiến độ, gia hạn ngay tại chỗ. Mỗi việc kèm `co_the_sua_han` (false nếu chính người xem là R/A của việc hoặc việc đã xong)."
+      tags: [Công việc]
+      responses:
+        "200": { description: Danh sách công việc }
+  /api/v1/tasks/{task_id}:
+    patch:
+      summary: Đổi trạng thái công việc
+      description: "Chỉ người được gắn R hoặc A. Báo socket `tasks_updated` tới những người cùng việc và phòng cuộc họp."
+      tags: [Công việc]
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [trang_thai]
+              properties:
+                trang_thai: { type: string, enum: [CHUA_LAM, DANG_LAM, HOAN_THANH] }
+      responses:
+        "200": { description: Công việc sau khi cập nhật }
+        "400": { description: Trạng thái không hợp lệ }
+        "403": { description: Không phải R hoặc A của việc }
+        "404": { description: Không tìm thấy công việc }
+  /api/v1/tasks/{task_id}/deadline:
+    put:
+      summary: Chủ trì / Thư ký đặt, gia hạn hoặc bỏ thời hạn công việc
+      description: >
+        Quyền: CHU_TRI hoặc THU_KY của cuộc họp chứa việc, TRỪ khi chính người đó là R hoặc A của việc
+        (không tự gia hạn việc mình phải làm). Hạn mới không được trước hôm nay (giờ Việt Nam); `thoi_han`
+        null/rỗng = bỏ hạn. Việc đã hoàn thành thì không chỉnh. Đổi hạn → mốc nhắc hạn tính lại từ đầu, R/A
+        nhận thông báo (chuông + push, `du_lieu.type` = TASK_DEADLINE_CHANGED) kèm lý do. Mỗi việc trong
+        danh sách có `co_the_sua_han` cho biết người đang xem có được sửa hạn không.
+      tags: [Công việc]
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                thoi_han: { type: string, format: date, nullable: true, example: "2026-12-05" }
+                ly_do: { type: string, nullable: true, maxLength: 300, example: "Chờ báo giá" }
+      responses:
+        "200": { description: Công việc sau khi đổi hạn }
+        "400": { description: "Sai định dạng ngày / hạn trước hôm nay / việc đã hoàn thành" }
+        "403": { description: "Không phải Chủ trì/Thư ký của cuộc họp, hoặc chính là R/A của việc" }
+        "404": { description: Không tìm thấy công việc }
+  /api/v1/tasks/{task_id}/evidence:
+    post:
+      summary: Gửi ảnh minh chứng cho công việc
+      description: "Chỉ người được gắn R hoặc A. Nhiều ảnh một lần (trường `files`), đuôi png/jpg/jpeg/webp/heic/heif, mỗi ảnh tối đa 15 MB, mỗi việc tối đa 12 ảnh. Lưu ở uploads/<meeting_id>/tasks. Báo socket `tasks_updated`."
+      tags: [Công việc]
+      parameters:
+        - in: path
+          name: task_id
+          required: true
+          schema: { type: integer }
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                files: { type: array, items: { type: string, format: binary } }
+      responses:
+        "201": { description: Công việc sau khi thêm ảnh (kèm `minh_chung`) }
+        "400": { description: "Sai loại file, quá dung lượng hoặc quá số ảnh" }
+        "403": { description: Không phải R hoặc A của việc }
+  /api/v1/tasks/{task_id}/evidence/{evidence_id}/file:
+    get:
+      summary: Tải ảnh minh chứng
+      description: "Người được giao việc (R/A/C/I) hoặc CHU_TRI, THU_KY của cuộc họp."
+      tags: [Công việc]
+      parameters:
+        - { in: path, name: task_id, required: true, schema: { type: integer } }
+        - { in: path, name: evidence_id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: Ảnh }
+        "403": { description: Không được giao việc này }
+        "404": { description: Không có ảnh }
+  /api/v1/tasks/{task_id}/evidence/{evidence_id}:
+    delete:
+      summary: Xoá ảnh minh chứng
+      description: "Chỉ người được gắn R hoặc A."
+      tags: [Công việc]
+      parameters:
+        - { in: path, name: task_id, required: true, schema: { type: integer } }
+        - { in: path, name: evidence_id, required: true, schema: { type: integer } }
+      responses:
+        "200": { description: Công việc sau khi xoá ảnh }
+  /api/v1/meetings/{meeting_id}/minutes/comments:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    post:
+      summary: Ghi chú vào một đoạn biên bản (như comment của Word)
+      description: "Quyền: CHU_TRI, THU_KY, khi biên bản chưa công bố. Gửi `{block_id, noi_dung, trich_dan?}` để ghi chú mới hoặc `{parent_id, noi_dung}` để trả lời. Ghi chú không nằm trong biên bản và không có trong bản xuất. Báo socket `minutes_comments_updated` tới phòng cuộc họp. Danh sách ghi chú trả về trong GET .../minutes/editor (`comments`)."
+      tags: [Biên bản]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noi_dung]
+              properties:
+                block_id: { type: string }
+                trich_dan: { type: string, nullable: true }
+                parent_id: { type: integer }
+                noi_dung: { type: string }
+      responses:
+        "201": { description: "Ghi chú (gốc, kèm `tra_loi`)" }
+        "400": { description: Đoạn không có trong biên bản / biên bản đã công bố }
+        "403": { description: "Không phải Chủ trì, Thư ký" }
+  /api/v1/meetings/{meeting_id}/minutes/comments/{comment_id}:
+    parameters:
+      - $ref: "#/components/parameters/MeetingId"
+      - { in: path, name: comment_id, required: true, schema: { type: integer } }
+    patch:
+      summary: Đánh dấu ghi chú đã sửa / mở lại, hoặc sửa lời ghi chú
+      description: "`{da_xu_ly: true|false}` (Chủ trì hoặc Thư ký) hoặc `{noi_dung}` (người viết)."
+      tags: [Biên bản]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                da_xu_ly: { type: boolean }
+                noi_dung: { type: string }
+      responses:
+        "200": { description: Ghi chú sau khi cập nhật }
+    delete:
+      summary: Xoá ghi chú
+      description: "Chỉ người viết."
+      tags: [Biên bản]
+      responses:
+        "200": { description: Đã xoá }
+        "403": { description: Không phải người viết }
+  /api/v1/meetings/{meeting_id}/tasks:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    get:
+      summary: Công việc giao trong biên bản của một cuộc họp (tiến độ)
+      description: "Người tham dự chỉ thấy việc mình được giao (R/A/C/I); CHU_TRI, THU_KY thấy mọi việc của cuộc họp. Mỗi việc kèm `minh_chung` (ảnh minh chứng) và `co_the_sua_han` (người xem được sửa thời hạn qua PUT /tasks/{task_id}/deadline)."
+      tags: [Công việc]
+      responses:
+        "200": { description: Danh sách công việc }
+        "403": { description: Không thuộc cuộc họp }
+  /api/v1/meetings/{meeting_id}/minutes/editor/export:
+    parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+    get:
+      summary: Tải biên bản đang soạn dạng Word hoặc PDF
+      description: "Quyền: CHU_TRI, THU_KY; người tham dự khác tải được khi biên bản đã công bố (DA_DUYET). Bản xuất giống trang soạn (khổ A4, lề trái 3cm/phải 2cm/trên dưới 2cm, Times New Roman 13pt, cùng độ rộng cột bảng). PDF chuyển từ file Word bằng LibreOffice trên máy chủ."
+      tags: [Biên bản]
+      parameters:
+        - in: query
+          name: format
+          schema: { type: string, enum: [docx, pdf], default: docx }
+      responses:
+        "200":
+          description: File biên bản
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document: { schema: { type: string, format: binary } }
+            application/pdf: { schema: { type: string, format: binary } }
+        "400": { description: Chưa có biên bản hoặc định dạng không hỗ trợ }
+        "403": { description: Không phải Chủ trì / Thư ký }
+  /api/v1/meetings/{meeting_id}/minutes:
+    get:
+      summary: Xem biên bản (kèm thông tin cuộc họp + danh sách tham dự)
+      description: "Quyền: participant. minutes là null nếu chưa tạo."
+      tags: [Biên bản]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingMinutesFull" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tạo bản nháp biên bản (mỗi cuộc họp chỉ 1 biên bản)
+      description: "Quyền: THU_KY. 400 nếu cuộc họp đã có biên bản."
+      tags: [Biên bản]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "201":
+          description: Đã tạo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingMinutes" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    put:
+      summary: Cập nhật bản nháp biên bản
+      description: "Quyền: THU_KY, chỉ khi trang_thai = DU_THAO. Gửi file thì THAY THẾ file cũ."
+      tags: [Biên bản]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                noi_dung_chinh: { type: string }
+                y_kien_thao_luan: { type: string }
+                ket_luan_chu_tri: { type: string }
+                file: { type: string, format: binary }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingMinutes" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/minutes/file:
+    get:
+      summary: Tải file đính kèm biên bản
+      description: "Quyền: participant. 404 nếu chưa có file. Trả binary."
+      tags: [Biên bản]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: File binary
+          content:
+            application/octet-stream: { schema: { type: string, format: binary } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/minutes/submit:
+    post:
+      summary: Gửi biên bản cho Chủ trì duyệt (DU_THAO -> CHO_DUYET)
+      description: "Quyền: THU_KY. Mỗi đoạn giao việc phải có đúng 1 người A và ít nhất 1 người R (sai thì 400). Chủ trì nhận thông báo BIEN_BAN_DUYET (chuông + email + đẩy xuống điện thoại)."
+      tags: [Biên bản]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingMinutes" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/minutes/chair-review:
+    post:
+      summary: Chủ trì duyệt biên bản
+      description: >
+        Quyền: CHU_TRI. approved=true -> DA_DUYET, đồng thời Meeting.trang_thai chuyển DA_KET_THUC
+        và gửi thông báo + email công bố biên bản tới toàn bộ người tham dự. approved=false -> quay
+        lại DU_THAO cho Thư ký sửa.
+      tags: [Biên bản]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [approved]
+              properties:
+                approved: { type: boolean }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingMinutes" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/summary:
+    get:
+      summary: Tra cứu tổng hợp toàn bộ dữ liệu 1 cuộc họp
+      description: "Quyền: participant. Dùng cho màn hình \"Xem lại cuộc họp\"."
+      tags: [Tra cứu tổng hợp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingSummary" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/opinions:
+    get:
+      summary: Danh sách ý kiến của cuộc họp
+      description: "Quyền: participant"
+      tags: [Ý kiến]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/Opinion" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Gửi ý kiến
+      description: "Quyền: participant. document_id (nếu có) phải thuộc chính cuộc họp này."
+      tags: [Ý kiến]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noi_dung]
+              properties:
+                noi_dung: { type: string }
+                document_id: { type: integer, nullable: true }
+      responses:
+        "201":
+          description: Đã gửi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Opinion" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/support-requests:
+    get:
+      summary: Danh sách yêu cầu hỗ trợ
+      description: >
+        Quyền: participant. Thành viên thường chỉ thấy yêu cầu của chính mình; Chủ trì/Thư ký/
+        người giữ quyền tạm thời HO_TRO_DIEU_HANH thấy toàn bộ.
+      tags: [Yêu cầu hỗ trợ]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/SupportRequest" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Gửi yêu cầu hỗ trợ
+      description: "Quyền: participant (bất kỳ ai)"
+      tags: [Yêu cầu hỗ trợ]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [noi_dung]
+              properties:
+                noi_dung: { type: string, example: "Máy chiếu không lên hình" }
+                dia_diem: { type: string, nullable: true, example: "Phòng A1" }
+      responses:
+        "201":
+          description: Đã gửi
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SupportRequest" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/support-requests/{request_id}/cancel:
+    post:
+      summary: Huỷ yêu cầu hỗ trợ (chính người gửi, chỉ khi còn CHO_XU_LY)
+      tags: [Yêu cầu hỗ trợ]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/SupportRequestId" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SupportRequest" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/support-requests/{request_id}/resolve:
+    post:
+      summary: Xử lý yêu cầu hỗ trợ (chỉ khi còn CHO_XU_LY)
+      description: "Quyền: CHU_TRI / THU_KY / HO_TRO_DIEU_HANH"
+      tags: [Yêu cầu hỗ trợ]
+      parameters:
+        - { $ref: "#/components/parameters/MeetingId" }
+        - { $ref: "#/components/parameters/SupportRequestId" }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                note: { type: string, nullable: true }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/SupportRequest" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/auth/refresh:
+    post:
+      summary: Đổi refresh token lấy cặp token mới
+      description: >
+        Gửi `Authorization: Bearer <refresh_token>`. Refresh token cũ bị thu hồi ngay (dùng được 1 lần).
+      tags: [Auth]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, properties: { access_token: { type: string }, refresh_token: { type: string }, user: { $ref: "#/components/schemas/User" } } }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/auth/logout:
+    post:
+      summary: Đăng xuất — thu hồi access token và refresh token
+      tags: [Auth]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                refresh_token: { type: string }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/users/invite:
+    post:
+      summary: Mời một email chưa có tài khoản (tạo sẵn tài khoản)
+      description: >
+        Chỉ người điều hành (quản trị hoặc đang là Chủ trì/Thư ký). Chặn tên miền mẫu (example.com, .test...), tên miền không tồn tại/không nhận thư (tra MX); tối đa INVITE_LIMIT_PER_HOUR tài khoản mới/giờ/người. Email đã có thì trả người dùng đó.
+      tags: [Người dùng]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/UserPublic" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/users/me/device-tokens:
+    get:
+      summary: Thiết bị đã đăng ký nhận thông báo đẩy của tôi
+      tags: [Người dùng]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/DeviceToken" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Đăng ký / làm mới FCM token của thiết bị (gọi mỗi lần mở app)
+      tags: [Người dùng]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+                platform: { type: string, enum: [android, ios] }
+      responses:
+        "201":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/DeviceToken" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Gỡ FCM token (đăng xuất / gỡ app)
+      tags: [Người dùng]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/don-vi:
+    get:
+      summary: Danh sách đơn vị
+      description: >
+        Tài khoản khách chỉ nhận id + ten_don_vi.
+      tags: [Đơn vị]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/DonVi" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/notifications/unread-count:
+    get:
+      summary: Số thông báo chưa đọc (badge chuông)
+      tags: [Thông báo]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, properties: { count: { type: integer } } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/notifications/read-all:
+    post:
+      summary: Đánh dấu đã đọc tất cả
+      tags: [Thông báo]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, properties: { updated: { type: integer } } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/clone:
+    post:
+      summary: Nhân bản cuộc họp (họp định kỳ)
+      description: >
+        Chép tiêu đề, phòng, loại, người tham dự + vai trò, chương trình họp. Không chép tài liệu, biểu quyết, ghi âm, biên bản, điểm danh. Quyền: CHU_TRI / THU_KY; chịu cùng giới hạn chống lạm dụng như tạo mới.
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [thoi_gian_bat_dau]
+              properties:
+                thoi_gian_bat_dau: { type: string, format: date-time }
+                thoi_gian_ket_thuc: { type: string, format: date-time }
+                tieu_de: { type: string }
+                room_id: { type: integer, nullable: true }
+      responses:
+        "201":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "409": { description: "Trùng phòng (ROOM_BUSY) hoặc trùng chủ trì (CHAIR_BUSY)" }
+        "429": { $ref: "#/components/responses/TooManyRequests" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/document-deadlines:
+    get:
+      summary: Hạn nộp / hạn duyệt tài liệu + lịch sử gia hạn
+      tags: [Tài liệu]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, properties: { han_nop_tai_lieu: { type: string, format: date-time, nullable: true }, han_duyet_tai_lieu: { type: string, format: date-time, nullable: true }, lich_su: { type: array, items: { $ref: "#/components/schemas/DeadlineLog" } } } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Chủ trì gia hạn nộp / duyệt tài liệu
+      description: >
+        Quyền: CHU_TRI. Bắt buộc lý do; lưu lịch sử. bo_han=true để bỏ giới hạn.
+      tags: [Tài liệu]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ly_do]
+              properties:
+                han_nop_tai_lieu: { type: string, format: date-time }
+                han_duyet_tai_lieu: { type: string, format: date-time }
+                bo_han: { type: boolean }
+                ly_do: { type: string }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/absentees:
+    get:
+      summary: Danh sách vắng mặt kèm lý do
+      tags: [Người tham dự]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/MeetingParticipant" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/me/attendance-mode:
+    put:
+      summary: Tự đổi hình thức tham dự
+      tags: [Người tham dự]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hinh_thuc_tham_du]
+              properties:
+                hinh_thuc_tham_du: { type: string, enum: [TRUC_TIEP, TRUC_TUYEN] }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/participants/{participant_id}/attendance-mode:
+    put:
+      summary: Đổi hình thức tham dự giúp một người
+      description: >
+        Quyền: CHU_TRI / THU_KY / HO_TRO_DIEU_HANH.
+      tags: [Người tham dự]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }, { $ref: "#/components/parameters/ParticipantId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [hinh_thuc_tham_du]
+              properties:
+                hinh_thuc_tham_du: { type: string, enum: [TRUC_TIEP, TRUC_TUYEN] }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingParticipant" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/auto-online:
+    post:
+      summary: Tự điểm danh trực tuyến khi mở tab "Trong cuộc họp"
+      description: >
+        Quyền: người tham dự. Chỉ tự điểm danh người đã chọn dự trực tuyến, hoặc chưa phản hồi thư mời và không giữ
+        vai trò điều hành. `result`: checked_in / already / not_live / locked / not_attending / in_person.
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    type: object
+                    properties:
+                      result: { type: string, example: checked_in }
+                      participant: { type: object }
+  /api/v1/meetings/{meeting_id}/attendance/check-in-pass:
+    post:
+      summary: Quét thẻ điểm danh (QR riêng trong thư mời) của người dự
+      description: >
+        Quyền: CHU_TRI / THU_KY / HO_TRO_DIEU_HANH, từ 30 phút trước giờ họp tới khi kết thúc. Thẻ có dạng
+        "SMRP.<meeting_id>.<user_id>.<chữ ký HMAC>", gửi kèm thư mời / thư nhắc lịch. Ghi chủ thẻ CO_MAT + hình thức
+        TRUC_TIEP; vẫn được khi điểm danh đã khoá. Quét lại người đã có mặt thì `da_diem_danh_truoc = true`,
+        không ghi đè giờ đến.
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token: { type: string, example: "SMRP.45.12.Xy3..." }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    allOf:
+                      - $ref: "#/components/schemas/MeetingParticipant"
+                      - type: object
+                        properties:
+                          da_diem_danh_truoc: { type: boolean }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/my-pass:
+    get:
+      summary: Thẻ điểm danh của chính mình
+      description: >
+        Cùng mã QR gửi kèm thư mời — lỡ xoá thư thì mở trên web/app đưa Thư ký quét. Trả cả ảnh PNG (base64)
+        để app hiện thẳng. Quyền: người tham dự cuộc họp.
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data:
+                    type: object
+                    properties:
+                      token: { type: string }
+                      png_base64: { type: string, description: "Ảnh PNG mã QR, mã hoá base64" }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/lock:
+    put:
+      summary: Khoá / mở lại điểm danh
+      description: >
+        Quyền: CHU_TRI / THU_KY.
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                locked: { type: boolean, default: true }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/attendance/export:
+    get:
+      summary: Tải danh sách điểm danh (.xlsx)
+      tags: [Điểm danh]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: File Excel
+          content:
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/speaking-requests/{request_id}/recordings:
+    get:
+      summary: Các bản ghi + văn bản của một lượt phát biểu
+      tags: [Ghi âm]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }, { $ref: "#/components/parameters/SpeakingRequestId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/MeetingRecording" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/recordings/{recording_id}/transcribe:
+    post:
+      summary: Gửi lại một bản ghi sang AI Meeting
+      description: >
+        Người tải bản ghi hoặc CHU_TRI / THU_KY. Chạy nền; kết quả báo qua socket `recording_updated`.
+      tags: [AI Meeting]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }, { $ref: "#/components/parameters/RecordingId" }]
+      responses:
+        "202":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/MeetingRecording" }
+                  status_code: { type: integer, example: 202 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/ai/status:
+    get:
+      summary: Trạng thái tích hợp AI Meeting của cuộc họp
+      description: >
+        Quyền: CHU_TRI / THU_KY. Không trả địa chỉ máy chủ STT/Chatbot.
+      tags: [AI Meeting]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/AiMeetingStatus" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/ai/transcript:
+    get:
+      summary: Văn bản (đã hiệu đính) của cả cuộc họp từ AI Meeting
+      description: >
+        Quyền: CHU_TRI / THU_KY.
+      tags: [AI Meeting]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, properties: { text: { type: string } } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "AI Meeting chưa có lượt nói nào" }
+        "502": { description: "Không kết nối được AI Meeting" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/ai/minutes-draft:
+    post:
+      summary: Tạo dự thảo biên bản từ AI
+      description: >
+        Quyền: THU_KY. Lấy văn bản + biên bản .docx do AI Meeting sinh, đổ vào DỰ THẢO (chỉ khi biên bản chưa gửi duyệt). ai_docx_error có giá trị khi chỉ lấy được văn bản.
+      tags: [AI Meeting]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { allOf: [{ $ref: "#/components/schemas/MeetingMinutes" }, { type: object, properties: { ai_docx_error: { type: string, nullable: true } } }] }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "AI Meeting chưa có lượt nói nào" }
+        "502": { description: "Không kết nối được AI Meeting" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/ai/tasks:
+    get:
+      summary: Nhiệm vụ RACI do Hệ thống báo cáo thông minh chốt
+      description: >
+        Quyền: CHU_TRI / THU_KY. Lần đầu có thể chậm 1–2 phút (BCTM kéo biên bản từ AI Meeting).
+      tags: [AI Meeting]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/BctmTasks" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { description: "BCTM chưa có biên bản cho mã sự kiện này" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/meetings/{meeting_id}/camera:
+    get:
+      summary: Xin vé xem camera thật của phòng
+      description: >
+        Chỉ người tham dự, chỉ khi cuộc họp ĐANG DIỄN RA (camera quay cả người không dự họp).
+      tags: [Camera]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/CameraTicketData" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/rooms/{room_id}/camera/stream:
+    get:
+      summary: Luồng hình trực tiếp (MJPEG)
+      tags: [Camera]
+      security: []
+      parameters: [{ $ref: "#/components/parameters/RoomId" }, { $ref: "#/components/parameters/CameraTicket" }]
+      responses:
+        "200":
+          description: Luồng MJPEG
+          content:
+            multipart/x-mixed-replace:
+              schema: { type: string, format: binary }
+        "403": { description: "Vé sai phòng / hết hạn" }
+
+  /api/v1/rooms/{room_id}/camera/snapshot:
+    get:
+      summary: Một ảnh JPEG từ camera
+      tags: [Camera]
+      security: []
+      parameters: [{ $ref: "#/components/parameters/RoomId" }, { $ref: "#/components/parameters/CameraTicket" }]
+      responses:
+        "200":
+          description: Ảnh JPEG
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "403": { description: "Vé sai phòng / hết hạn" }
+        "503": { description: "Chưa lấy được hình từ camera" }
+
+  /api/v1/rooms/{room_id}/camera/calib-snapshot:
+    get:
+      summary: Một ảnh để căn camera (không cần đang họp)
+      description: >
+        Quyền: quản trị phòng.
+      tags: [Camera]
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      responses:
+        "200":
+          description: Ảnh JPEG
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/rooms/{room_id}/camera/calib:
+    put:
+      summary: Lưu kết quả căn camera thật khớp phòng 3D
+      description: >
+        Quyền: quản trị phòng. Gửi null để bỏ kết quả căn.
+      tags: [Camera]
+      parameters: [{ $ref: "#/components/parameters/RoomId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                position: { type: array, items: { type: number } }
+                target: { type: array, items: { type: number } }
+                up: { type: array, items: { type: number } }
+                fov: { type: number }
+                rms_px: { type: number }
+                points: { type: array, items: { type: object } }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Room" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/opinion-polls:
+    get:
+      summary: Các phiếu lấy ý kiến liên quan tới tôi
+      tags: [Lấy ý kiến]
+      parameters: [{ name: dang_mo, in: query, schema: { type: string, enum: ["1"] }, description: "Chỉ lấy phiếu còn hạn" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: array, items: { $ref: "#/components/schemas/OpinionPoll" } }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    post:
+      summary: Tạo phiếu lấy ý kiến (gửi email + chuông cho người được hỏi)
+      tags: [Lấy ý kiến]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpinionPollInput" }
+      responses:
+        "201":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/OpinionPoll" }
+                  status_code: { type: integer, example: 201 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/opinion-polls/{poll_id}:
+    get:
+      summary: Chi tiết phiếu + phiếu trả lời của tôi
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+    put:
+      summary: Sửa phiếu (người tạo)
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/OpinionPollInput" }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/OpinionPoll" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+    delete:
+      summary: Xoá phiếu (người tạo)
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object, nullable: true }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/opinion-polls/{poll_id}/close:
+    post:
+      summary: Đóng phiếu (người tạo)
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/OpinionPoll" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/opinion-polls/{poll_id}/vote:
+    post:
+      summary: Bình chọn (gửi lại để đổi, gửi rỗng để rút phiếu)
+      description: >
+        Giao diện chạm đáp án là gửi luôn. Gửi `lua_chon: []` (không kèm y_kien_khac) = rút phiếu, `data` trả null.
+        `?nhap=1` lưu nháp là API cũ, giao diện không dùng nữa.
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }, { name: nhap, in: query, schema: { type: string, enum: ["1"] }, description: "Lưu nháp thay vì gửi" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                lua_chon: { type: array, items: { type: string } }
+                y_kien_khac: { type: string }
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/OpinionPollVote" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }
+
+  /api/v1/opinion-polls/{poll_id}/options:
+    post:
+      summary: Thêm lựa chọn mới và chọn luôn
+      description: >
+        Chỉ khi phiếu bật `cho_y_kien_khac` và còn mở, người gọi được hỏi ý kiến. Gõ trùng lựa chọn đã có
+        (không phân biệt hoa thường) thì chọn lựa chọn đó. Trả chi tiết phiếu.
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lua_chon]
+              properties:
+                lua_chon: { type: string, maxLength: 200 }
+      responses:
+        "200": { description: Chi tiết phiếu sau khi thêm }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/opinion-polls/{poll_id}/options/remove:
+    post:
+      summary: Gỡ lựa chọn do người được hỏi thêm
+      description: >
+        Người thêm hoặc người tạo phiếu; chỉ khi chưa ai khác chọn lựa chọn đó. Đáp án gốc không gỡ được.
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lua_chon]
+              properties:
+                lua_chon: { type: string }
+      responses:
+        "200": { description: Chi tiết phiếu sau khi gỡ }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+
+  /api/v1/opinion-polls/{poll_id}/results:
+    get:
+      summary: Kết quả phiếu
+      description: >
+        Ai liên quan tới phiếu cũng xem được số phiếu. Phiếu thường kèm `nguoi_theo_dap_an` (ai chọn gì);
+        phiếu mật (`an_danh` = true) thì `nguoi_theo_dap_an` rỗng, `chi_tiet[].lua_chon` rỗng, `cac_y_kien_khac` không tên.
+      tags: [Lấy ý kiến]
+      parameters: [{ $ref: "#/components/parameters/PollId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { type: object }
+                  status_code: { type: integer, example: 200 }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+
+  /api/v1/meetings/{meeting_id}/send-invitations:
+    post:
+      summary: Gửi thư mời cho cuộc họp không có tài liệu
+      description: >
+        Quyền: THU_KY / CHU_TRI. Chỉ khi cuộc họp ở DANG_CHUAN_BI_TAI_LIEU và CHƯA có tài liệu nào (họp trao đổi,
+        giao ban). Gửi thư mời (thông báo + email) và chuyển sang DA_LEN_LICH để Chủ trì bắt đầu được. Cuộc họp
+        đã có tài liệu thì thư mời vẫn tự gửi khi mọi tài liệu được chốt (409/400 INVALID_STATE).
+      tags: [Cuộc họp]
+      parameters: [{ $ref: "#/components/parameters/MeetingId" }]
+      responses:
+        "200":
+          description: Thành công
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string, example: success }
+                  data: { $ref: "#/components/schemas/Meeting" }
+                  status_code: { type: integer, example: 200 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "500": { $ref: "#/components/responses/ServerError" }

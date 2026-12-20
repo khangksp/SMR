@@ -1,0 +1,19 @@
+__pycache__/
+*.pyc
+.env
+.env.prod
+venv/
+.venv/
+*.egg-info/
+.pytest_cache/
+instance/
+.vscode/
+uploads/
+# service account Firebase — KHÔNG commit
+firebase-*.json
+# Khoá bí mật (Firebase service account...) — Docker gắn thư mục này vào container, không đưa vào image
+secrets/
+serviceAccount*.json
+
+# Hộp thư thử khi phát triển (MAIL_OUTBOX_DIR)
+mail_outbox/

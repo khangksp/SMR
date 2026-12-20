@@ -1,0 +1,19 @@
+sequenceDiagram
+    actor ThuKy
+    participant ManHinhAIMeeting
+    participant XuLyAIMeeting
+    participant HeThongBaoCaoThongMinh
+    participant AIMeeting
+    Note over HeThongBaoCaoThongMinh,AIMeeting: TruocDo BCTM lay bien ban tu AI Meeting va can bo BCTM chot phan cong RACI
+    ThuKy->>ManHinhAIMeeting: NhanNutXemNhiemVu
+    ManHinhAIMeeting->>XuLyAIMeeting: GuiYeuCauLayNhiemVu
+    XuLyAIMeeting->>XuLyAIMeeting: KiemTraQuyenChuTriThuKy
+    XuLyAIMeeting->>HeThongBaoCaoThongMinh: HoiNhiemVuTheoMaSuKien
+    alt ChuaCoBienBan
+        HeThongBaoCaoThongMinh-->>XuLyAIMeeting: TraVeChuaCoDuLieu
+        XuLyAIMeeting-->>ManHinhAIMeeting: BaoChuaCoNhiemVu
+    else DaCo
+        HeThongBaoCaoThongMinh-->>XuLyAIMeeting: TraVeDanhSachNhiemVuRACI
+        XuLyAIMeeting-->>ManHinhAIMeeting: TraVeCongViecThoiHanNguoiPhuTrach
+        ManHinhAIMeeting->>ManHinhAIMeeting: HienThiBangNhiemVu
+    end
