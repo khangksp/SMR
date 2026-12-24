@@ -369,7 +369,7 @@ export function MeetingDetailPage() {
       )}
 
       {/* Lượt phát biểu của mình được duyệt → tự ghi âm, ở tab nào cũng vậy */}
-      {isLive && <SpeakingTurnRecorderBar meetingId={meetingId} />}
+      <SpeakingTurnRecorderBar meetingId={meetingId} enabled={isLive} />
 
       {/* Nút trong thư mở sớm: chờ ở Tổng quan, họp bắt đầu là trang tự vào phòng họp. */}
       {activeTab === "in-meeting" && meeting.trang_thai === TrangThaiCuocHop.DA_LEN_LICH && (

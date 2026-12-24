@@ -226,7 +226,7 @@ export function MeetingListPage() {
             loading={isLoading}
             pagination={{ pageSize: 10, showSizeChanger: false }}
             locale={{ emptyText: "Chưa có cuộc họp nào." }}
-            scroll={{ x: "max-content" }}
+            scroll={mobile ? undefined : { x: "max-content" }} // điện thoại: tên dài thì xuống dòng
             onRow={(record) => ({
               onClick: () => navigate(ROUTES.MEETING_DETAIL(record.id)),
               style: { cursor: "pointer" },

@@ -5,6 +5,7 @@ class SeatingAssignment(db.Model):
     __tablename__ = "seating_assignment"
     __table_args__ = (
         db.UniqueConstraint("seating_chart_id", "user_id", name="uq_seating_assignment_chart_user"),
+        db.UniqueConstraint("seating_chart_id", "vi_tri", name="uq_seating_assignment_chart_seat"),
     )
 
     id = db.Column(db.Integer, primary_key=True, autoincrement=True)

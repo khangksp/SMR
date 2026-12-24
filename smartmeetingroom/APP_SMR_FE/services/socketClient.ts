@@ -33,11 +33,12 @@ export function getSocket(): Socket {
       if (presence) socket?.emit('presence', presence); // báo lại đang ở màn hình nào
     });
     socket.on('disconnect', (reason) => console.log('🔌 [Socket] disconnected:', reason));
-    // BE từ chối connect khi token hết hạn/thu hồi → thử gia hạn rồi kết nối lại.
+    // Rớt mạng thì thư viện tự nối lại (active). Hết active là BE từ chối vì token hết hạn/thu hồi → gia hạn rồi tự nối.
     socket.on('connect_error', async (err) => {
       console.warn('🔌 [Socket] connect_error:', err.message);
+      if (socket?.active) return;
       const token = await refreshAccessToken();
-      if (token && socket && !socket.connected) socket.connect();
+      if (token && socket && !socket.active) socket.connect();
     });
   }
   return socket;
@@ -57,7 +58,9 @@ export function reportPresence(update: { path?: string; visible?: boolean }) {
 
 export async function connectSocket(): Promise<Socket> {
   const s = getSocket();
-  if (!s.connected) s.connect();
+  // Phải xét active, không phải connected: gọi connect() lần nữa lúc đang nối dở thì BE từ chối lần sau và thư viện
+  // đóng luôn kết nối vừa nối được, app không còn nhận gì (tới lượt phát biểu, biểu quyết...).
+  if (!s.active) s.connect();
   return s;
 }
 

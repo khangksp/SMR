@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AudioModule,
   RecordingPresets,
@@ -9,6 +9,7 @@ import {
 
 import { uploadRecording } from '@/services/recordingService';
 import type { SpeakingRequest } from '@/types';
+import { ApiError } from '@/utils/apiClient';
 import { isSpeakingNow } from '@/utils/speaking';
 
 /**
@@ -32,6 +33,22 @@ type Phase = 'idle' | 'recording' | 'uploading' | 'error';
 
 /** Đoạn ngắn hơn ngần này coi như bấm nhầm (duyệt rồi huỷ ngay) — bỏ, khỏi làm rác bản ghi 1 giây. */
 const MIN_CLIP_SECONDS = 2;
+
+const UPLOAD_ATTEMPTS = 4;
+
+type Clip = { meetingId: number; uri: string; name: string; durationSec: number; requestId: number };
+
+// Bản ghi chưa tải lên được (file còn trong máy). Để ngoài hook nên đổi tab, đổi màn hình vẫn còn; tắt app thì mất.
+const pending: Clip[] = [];
+let flushing = false;
+const RESEND_MS = 30_000;
+
+// Lượt máy này đang ghi: cuộc họp mở hai màn chồng nhau (bấm thông báo khi đang ở trong) thì chỉ một màn được ghi.
+let recordingTurn: number | null = null;
+
+/** Máy chủ từ chối hẳn (hết quyền, tệp sai): gửi lại cũng vô ích. */
+const isRefused = (e: unknown) =>
+  e instanceof ApiError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
 
 export function useSpeakingTurnRecorder({
   meetingId,
@@ -74,14 +91,61 @@ export function useSpeakingTurnRecorder({
 
   desiredRef.current = desiredTurn;
 
+  const flushPending = useCallback(async () => {
+    if (flushing || !pending.length) return; // lượt đang gửi sẽ gửi luôn các bản vừa thêm
+    flushing = true;
+    // Đang ghi lượt mới thì không đè dải "đang ghi"
+    const show = (p: Phase, m: string | null) => {
+      if (activeTurnRef.current != null) return;
+      setPhase(p);
+      setMessage(m);
+    };
+    try {
+      while (pending.length) {
+        show('uploading', null);
+        const clip = pending[0];
+        const file = { uri: clip.uri, name: clip.name, mimeType: 'audio/mp4' };
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await uploadRecording(clip.meetingId, file, clip.durationSec, clip.requestId);
+            break;
+          } catch (e) {
+            if (attempt >= UPLOAD_ATTEMPTS || isRefused(e)) throw e;
+            await new Promise((r) => setTimeout(r, 2000 * attempt));
+          }
+        }
+        pending.shift();
+      }
+      show('idle', null);
+      onUploadedRef.current?.();
+    } catch (e: any) {
+      const why = String(e?.message || 'Không tải được bản ghi lượt phát biểu').replace(/\.?$/, '.');
+      if (isRefused(e)) pending.shift();
+      show('error', isRefused(e) ? why : `${why} Bản ghi vẫn được giữ và sẽ tự gửi lại. Đừng tắt app.`);
+    } finally {
+      flushing = false;
+    }
+  }, []);
+
   useEffect(() => {
-    /** Lượt cần ghi lúc này — bỏ qua lượt đã hỏng để khỏi thử lại vô tận. */
-    const target = () => (desiredRef.current === failedTurnRef.current ? null : desiredRef.current);
+    const timer = setInterval(() => void flushPending(), RESEND_MS);
+    return () => clearInterval(timer);
+  }, [flushPending]);
+
+  useEffect(() => {
+    /** Lượt cần ghi lúc này — bỏ qua lượt đã hỏng để khỏi thử lại vô tận, và lượt màn khác đang ghi. */
+    const target = () => {
+      const turn = desiredRef.current;
+      const takenByOther = turn != null && turn === recordingTurn && turn !== activeTurnRef.current;
+      return turn === failedTurnRef.current || takenByOther ? null : turn;
+    };
 
     const startTurn = async (requestId: number) => {
+      recordingTurn = requestId;
       try {
         const p = await AudioModule.requestRecordingPermissionsAsync();
         if (!p.granted) {
+          recordingTurn = null;
           failedTurnRef.current = requestId;
           setPhase('error');
           setMessage('Chưa cấp quyền micro nên không ghi âm được lượt phát biểu.');
@@ -97,6 +161,7 @@ export function useSpeakingTurnRecorder({
         setPhase('recording');
         setMessage(null);
       } catch (e: any) {
+        recordingTurn = null;
         failedTurnRef.current = requestId;
         setPhase('error');
         setMessage(e?.message || 'Không bật được ghi âm.');
@@ -105,6 +170,7 @@ export function useSpeakingTurnRecorder({
 
     const finishTurn = async (requestId: number) => {
       activeTurnRef.current = null;
+      recordingTurn = null;
       const durationSec = Math.round((Date.now() - startedAtRef.current) / 1000);
       try {
         await recorderRef.current.stop();
@@ -119,23 +185,10 @@ export function useSpeakingTurnRecorder({
         return;
       }
 
-      setPhase('uploading');
-      try {
-        const stamp = new Date();
-        const name = `phat-bieu-${requestId}-${stamp.getHours()}${String(stamp.getMinutes()).padStart(2, '0')}.m4a`;
-        await uploadRecording(
-          meetingIdRef.current,
-          { uri, name, mimeType: 'audio/mp4' },
-          durationSec,
-          requestId,
-        );
-        setPhase('idle');
-        setMessage(null);
-        onUploadedRef.current?.();
-      } catch (e: any) {
-        setPhase('error');
-        setMessage(e?.message || 'Không tải được bản ghi lượt phát biểu.');
-      }
+      const stamp = new Date();
+      const name = `phat-bieu-${requestId}-${stamp.getHours()}${String(stamp.getMinutes()).padStart(2, '0')}.m4a`;
+      pending.push({ meetingId: meetingIdRef.current, uri, name, durationSec, requestId });
+      await flushPending();
     };
 
     const sync = async () => {
@@ -153,13 +206,14 @@ export function useSpeakingTurnRecorder({
 
     void sync();
     // desiredRef/activeTurnRef đọc giá trị mới nhất ngay trong vòng lặp nên không cần vào deps.
-  }, [desiredTurn]);
+  }, [desiredTurn, flushPending]);
 
   // Rời màn hình giữa lượt: phải tắt micro, không để máy ghi ngầm.
   useEffect(() => {
     return () => {
       if (activeTurnRef.current != null) {
         activeTurnRef.current = null;
+        recordingTurn = null;
         recorderRef.current.stop().catch(() => {});
         setAudioModeAsync({ allowsRecording: false }).catch(() => {});
       }
@@ -169,6 +223,8 @@ export function useSpeakingTurnRecorder({
   return {
     phase,
     message,
+    /** Có bản ghi đang giữ lại thì cho bấm gửi lại. */
+    retry: phase === 'error' && pending.length > 0 ? () => void flushPending() : null,
     /** Số giây đã ghi của lượt hiện tại — để hiện đồng hồ trên màn hình. */
     seconds: phase === 'recording' ? Math.round((state.durationMillis || 0) / 1000) : 0,
   };

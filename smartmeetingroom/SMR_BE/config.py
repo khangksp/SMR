@@ -105,10 +105,12 @@ class Config:
         FIREBASE_CREDENTIALS_FILE = os.path.join(BASE_DIR, FIREBASE_CREDENTIALS_FILE)
 
     # Tích hợp hệ sinh thái CĐS của trường (xem helpers/AIMeetingClient.py):
-    # - AI Meeting (STT_pipeline): nhận từng lượt nói → transcript → sinh biên bản .docx (Gemini).
+    # - AI Meeting (STT_pipeline): nhận từng lượt nói → transcript → sinh biên bản .docx.
     # - Chatbot/BCTM (chatbotGV): kéo biên bản từ STT về, cắt đoạn, BCTM map người → RACI (giao việc).
     # Để trống AI_MEETING_STT_URL = tắt toàn bộ tích hợp (upload ghi âm vẫn hoạt động như cũ).
     AI_MEETING_STT_URL = os.getenv("AI_MEETING_STT_URL", "https://cds.bdu.edu.vn/speech_to_text").rstrip("/")
+    # Trùng với MEETING_API_KEY bên AI Meeting; để trống nếu bên đó chưa bật kiểm tra khoá.
+    AI_MEETING_API_KEY = os.getenv("AI_MEETING_API_KEY", "")
     AI_CHATBOT_URL = os.getenv("AI_CHATBOT_URL", "https://cds.bdu.edu.vn/bdu_chatbot").rstrip("/")
     # STT file dài chạy nhiều phút (server gửi heartbeat khoảng trắng giữ kết nối) → timeout đọc rộng.
     AI_STT_TIMEOUT = int(os.getenv("AI_STT_TIMEOUT", "900"))

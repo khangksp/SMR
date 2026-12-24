@@ -57,7 +57,7 @@ export const meetingMinutesService = {
       method: "POST",
       url: `/meetings/${meetingId}/minutes/editor/import`,
       data: { source },
-      timeout: 300000,
+      timeout: 600000,
     });
   },
 

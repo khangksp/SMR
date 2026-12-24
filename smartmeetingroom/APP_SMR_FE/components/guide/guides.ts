@@ -72,6 +72,7 @@ export const APP_GUIDES: Record<string, GuideDef> = {
     steps: [
       {
         target: 'meeting.overview',
+        scroll: 'meeting',
         title: 'Thông tin cuộc họp',
         body: 'Tình trạng cuộc họp, giờ họp, phòng họp và người chủ trì.',
       },
@@ -129,6 +130,7 @@ export const APP_GUIDES: Record<string, GuideDef> = {
     steps: [
       {
         target: 'profile.card',
+        scroll: 'profile',
         title: 'Thông tin của bạn',
         body: 'Tên, email và đơn vị. Đơn vị chưa đúng thì bấm vào để đổi.',
       },

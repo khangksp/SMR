@@ -13,6 +13,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useMeeting } from "@/hooks/useMeeting";
 import { invalidateAttendanceViews, useMeetingParticipants } from "@/hooks/useMeetingParticipants";
 import { useMeetingRoom } from "@/hooks/useMeetingRoom";
+import { useSocketEvent } from "@/hooks/useSocketEvent";
 import { useSpeakingFloor } from "@/hooks/useSpeakingFloor";
 import { useSpeakingQueue } from "@/hooks/useSpeakingQueue";
 import { useSpeakingTurnRecorder } from "@/hooks/useSpeakingTurnRecorder";
@@ -20,7 +21,7 @@ import { useVoiceActivity } from "@/hooks/useVoiceActivity";
 import { FloorLockedError, useWebRTCMesh } from "@/hooks/useWebRTCMesh";
 import { attendanceService } from "@/services/attendanceService";
 import { micStateService } from "@/services/micStateService";
-import { getSocket } from "@/services/socketClient";
+import { connectSocket, getSocket } from "@/services/socketClient";
 import { speakingRequestService } from "@/services/speakingRequestService";
 import { TrangThaiPhatBieu } from "@/types";
 import { isSpeakingNow } from "@/types/speakingRequest";
@@ -171,6 +172,10 @@ export function MeetingCallPage() {
   actions.current = { setMuted, toggleHand };
 
   // ---- cầu nối với app ----
+  // điện thoại vừa ngủ dậy, token đã hết hạn nên máy chủ từ chối kết nối: xin app token mới, setToken bên dưới nối lại
+  useSocketEvent("connect_error", () => {
+    if (embedded && !getSocket().active) post({ type: "need_token" });
+  });
   useEffect(() => {
     if (!embedded) return;
     // hết hạn token: xin app token mới thay vì chuyển sang trang đăng nhập
@@ -179,8 +184,7 @@ export function MeetingCallPage() {
       setMuted: (m) => actions.current.setMuted(m),
       setToken: (t) => {
         setEmbeddedToken(t);
-        const s = getSocket();
-        if (!s.connected) s.connect();
+        connectSocket();
         queryClient.invalidateQueries();
       },
       setView: (v) => setView(v === "room" ? "room" : "audio"),
@@ -232,6 +236,11 @@ export function MeetingCallPage() {
   const notes = (
     <>
       {turn.phase === "recording" && <div className="call-note call-note--rec">● Đang ghi âm lượt phát biểu của bạn</div>}
+      {turn.message && (
+        <div className="call-note call-note--err">
+          {turn.message} {turn.retry && <button onClick={turn.retry}>Gửi lại</button>}
+        </div>
+      )}
       {error && <div className="call-note call-note--err">{error}</div>}
     </>
   );
@@ -245,7 +254,7 @@ export function MeetingCallPage() {
     >
       {view === "room" ? (
         <>
-          <div style={{ position: "absolute", inset: 0, isolation: "isolate" }}>
+          <div className="stage-3d">
             <Room3DBoundary dark>
               <Suspense fallback={<div className="call-room-loading">Đang dựng phòng 3D…</div>}>
                 <MeetingRoom3D

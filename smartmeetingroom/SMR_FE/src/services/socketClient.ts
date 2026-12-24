@@ -1,6 +1,6 @@
 import { io, type Socket } from "socket.io-client";
 
-import { getEmbeddedToken } from "@/api/client";
+import { getEmbeddedToken, refreshAccessToken } from "@/api/client";
 
 // Để trống VITE_SOCKET_URL = nối cùng origin với trang web (qua Vite proxy /socket.io, xem vite.config.ts).
 const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || window.location.origin;
@@ -35,6 +35,12 @@ export function getSocket(): Socket {
       });
       if (presence) socket?.emit("presence", presence);
     });
+    // Rớt mạng thì thư viện tự nối lại (active). Hết active là BE từ chối vì phiên hết hạn (vd máy vừa ngủ dậy) →
+    // gia hạn rồi tự nối, nếu không trang im luôn tới khi tải lại.
+    socket.on("connect_error", async () => {
+      if (socket?.active || getEmbeddedToken()) return; // nhúng trong app: MeetingCallPage xin app token mới
+      if (await refreshAccessToken()) connectSocket();
+    });
   }
   return socket;
 }
@@ -54,7 +60,7 @@ export function reportPresence(path?: string) {
 
 export function connectSocket(): Socket {
   const s = getSocket();
-  if (!s.connected) s.connect();
+  if (!s.active) s.connect(); // không xét connected: gọi connect() lần nữa lúc đang nối dở là hỏng cả hai
   return s;
 }
 

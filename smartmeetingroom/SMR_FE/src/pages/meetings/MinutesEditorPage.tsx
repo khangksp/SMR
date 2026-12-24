@@ -3096,7 +3096,7 @@ export function MinutesEditorPage() {
       content: (
         <div className="me-regen">
           <p>
-            AI sẽ soạn lại biên bản từ <b>toàn bộ lượt nói đã ghi âm</b> của cuộc họp, mất khoảng nửa phút.
+            AI sẽ soạn lại biên bản từ <b>toàn bộ lượt nói đã ghi âm</b> của cuộc họp, thường mất khoảng một phút, họp dài có thể vài phút.
           </p>
           <p>Bản đang soạn sẽ bị thay hoàn toàn, gồm:</p>
           <ul>
@@ -3363,7 +3363,7 @@ export function MinutesEditorPage() {
           </Empty>
           {importMutation.isPending && (
             <Paragraph type="secondary" style={{ textAlign: "center", marginTop: 8 }}>
-              AI đang soạn biên bản từ các lượt nói, thường mất khoảng nửa phút.
+              AI đang soạn biên bản từ các lượt nói, thường mất khoảng một phút, họp dài có thể vài phút.
             </Paragraph>
           )}
         </Card>

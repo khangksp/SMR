@@ -24,12 +24,23 @@ function dropCookie(name: string) {
 // ---- Trang họp nhúng trong app điện thoại (WebView, xem MeetingCallPage): không có cookie, app đưa ACCESS token
 // của nó vào (trước khi trang chạy) → giữ trong bộ nhớ, xoá khỏi localStorage ngay; hết hạn thì xin app token mới.
 let embeddedToken: string | null = null;
-if (typeof window !== "undefined" && window.ReactNativeWebView) {
+const inApp = typeof window !== "undefined" && !!window.ReactNativeWebView;
+
+function takeEmbeddedToken() {
   try {
-    embeddedToken = localStorage.getItem("smr_access_token");
+    embeddedToken = localStorage.getItem("smr_access_token") ?? embeddedToken;
     localStorage.removeItem("smr_access_token");
   } catch {
-    embeddedToken = null;
+    // trình duyệt chặn localStorage → coi như app chưa đưa token
+  }
+}
+if (inApp) takeEmbeddedToken();
+
+/** Máy chậm: app đưa token vào SAU khi trang đã chạy → chờ thêm thay vì hiện trang đăng nhập trong app. */
+export async function waitForEmbeddedToken(ms = 8000) {
+  for (const end = Date.now() + ms; inApp && !embeddedToken && Date.now() < end; ) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    takeEmbeddedToken();
   }
 }
 

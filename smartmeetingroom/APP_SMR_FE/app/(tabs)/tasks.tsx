@@ -584,7 +584,7 @@ const styles = StyleSheet.create({
   doers: { fontSize: rf(12), color: '#334155', fontWeight: '600' },
   dlBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', paddingVertical: 2 },
   dlBtnText: { fontSize: rf(12), fontWeight: '700', color: '#AD171C' },
-  tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingTop: 12 },
+  tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, marginTop: 12 }, // margin: không tính vào ô hướng dẫn khoanh
   tab: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 18, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0' },
   tabActive: { backgroundColor: '#AD171C', borderColor: '#AD171C' },
   tabText: { fontSize: rf(13), fontWeight: '600', color: '#475569' },

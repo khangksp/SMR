@@ -196,6 +196,27 @@ def _people(meeting_id):
     return out
 
 
+def event_info(meeting):
+    """Người dự, nơi họp, giờ họp theo khuôn "sự kiện" của AI Meeting, để biên bản có đủ người và đúng tên."""
+    start, end = _vn(meeting.bat_dau_thuc_te or meeting.thoi_gian_bat_dau), _vn(meeting.thoi_gian_ket_thuc)
+    people = _people(meeting.id)
+    return {
+        "chu_tri": ", ".join(p["ho_va_ten"] for p in people if VaiTro.CHU_TRI in p["roles"]),
+        "thu_ky": ", ".join(p["ho_va_ten"] for p in people if VaiTro.THU_KY in p["roles"]),
+        "danh_sach_tham_gia": [
+            {
+                "ho_va_ten": p["ho_va_ten"],
+                "chuc_danh": p["chuc_danh"] or p["don_vi"],
+                "co_mat": p["attendance_status"] == TrangThaiDiemDanh.CO_MAT,
+            }
+            for p in people
+        ],
+        "dia_diem": meeting.dia_diem or "",
+        "ngay_dien_ra": start.isoformat() if start else "",
+        "thoi_gian": f"{start:%H:%M}-{end:%H:%M}" if start and end else "",
+    }
+
+
 def _meeting_info(meeting, people):
     def names(role):
         return [p["ho_va_ten"] for p in people if role in p["roles"]]
@@ -448,7 +469,7 @@ def import_blocks(meeting_id, current_user_id, source="ai"):
 
     if source == "ai":
         try:
-            docx_bytes = ai.export_transcript(meeting.effective_ai_meeting_id, fmt="docx")
+            docx_bytes = ai.export_transcript(meeting.effective_ai_meeting_id, fmt="docx", event=event_info(meeting))
         except AIMeetingError as e:
             db.session.rollback()
             raise AppError(ErrorCode.INVALID_STATE, str(e))

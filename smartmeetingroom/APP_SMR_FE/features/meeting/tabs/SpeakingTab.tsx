@@ -5,10 +5,7 @@ import { Text, TouchableOpacity, View } from 'react-native';
 
 import { MediaStateCard } from '../MediaStateCard';
 import { useMeetingDetailContext } from '../MeetingContext';
-import { useSpeakingTurnRecorder } from '../useSpeakingTurnRecorder';
-import { useInCall } from '../callStore';
 import { styles } from '../styles';
-import { rf } from '@/utils/responsive';
 
 /** Tab SPEAKING — tách từ app/meeting/[id].tsx, state/handler lấy từ context. */
 export function SpeakingTab() {
@@ -23,21 +20,9 @@ export function SpeakingTab() {
     handleCancelSpeaking,
     handleDecideSpeaking,
     handleMarkSpoken,
-    meetingId,
-    meeting,
-    loadMeetingData,
   } = ctx;
 
-  const inCall = useInCall(meetingId);
   const isModerator = isChair || isSecretary; // duyệt và kết thúc lượt: Chủ trì hoặc Thư ký
-  // Chủ trì cho phát biểu → máy tự bật ghi âm đoạn đó và tải lên kèm id lượt, hết lượt thì tự dừng.
-  const turnRecorder = useSpeakingTurnRecorder({
-    meetingId,
-    mySpeakingRequest,
-    // đang nghe họp trực tuyến: trang nhúng tự ghi lượt phát biểu bằng chính micro đang nói (không giành micro)
-    enabled: meeting?.trang_thai === 'DANG_DIEN_RA' && !inCall,
-    onUploaded: () => loadMeetingData(false),
-  });
 
   return (
     <View style={styles.tabSection}>
@@ -76,7 +61,6 @@ export function SpeakingTab() {
                   <Ionicons name="mic" size={16} color="#059669" />
                   <Text style={styles.speakingActiveBadgeText}>Đang đến lượt bạn phát biểu</Text>
                 </View>
-                <TurnRecordingNotice recorder={turnRecorder} />
                 <TouchableOpacity
                   style={[styles.btnRegisterSpeaking, { marginTop: 10 }]}
                   onPress={() => handleMarkSpoken(mySpeakingRequest.id)}
@@ -213,55 +197,6 @@ export function SpeakingTab() {
           );
         })
       )}
-    </View>
-  );
-}
-
-/**
- * Báo trạng thái ghi âm theo lượt. Vì máy TỰ bật ghi (không hỏi xác nhận, để không mất nửa đầu câu
- * nói), nên bắt buộc phải nói rõ trên màn hình là đang ghi — người dùng không được phép bị ghi âm
- * mà không biết.
- */
-function TurnRecordingNotice({
-  recorder,
-}: {
-  recorder: { phase: string; message: string | null; seconds: number };
-}) {
-  if (recorder.phase === 'idle') return null;
-
-  const tone =
-    recorder.phase === 'error'
-      ? { bg: '#FEF2F2', border: '#FECACA', fg: '#B91C1C', icon: 'alert-circle' as const }
-      : recorder.phase === 'uploading'
-        ? { bg: '#EFF6FF', border: '#BFDBFE', fg: '#1D4ED8', icon: 'cloud-upload' as const }
-        : { bg: '#FEF2F2', border: '#FECACA', fg: '#DC2626', icon: 'radio-button-on' as const };
-
-  const label =
-    recorder.phase === 'error'
-      ? recorder.message || 'Không ghi âm được lượt phát biểu.'
-      : recorder.phase === 'uploading'
-        ? 'Đang gửi bản ghi lượt phát biểu…'
-        : `Đang ghi âm lượt phát biểu của bạn · ${String(Math.floor(recorder.seconds / 60)).padStart(2, '0')}:${String(
-            recorder.seconds % 60,
-          ).padStart(2, '0')}`;
-
-  return (
-    <View
-      style={{
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        marginTop: 8,
-        paddingVertical: 8,
-        paddingHorizontal: 12,
-        borderRadius: 10,
-        backgroundColor: tone.bg,
-        borderWidth: 1,
-        borderColor: tone.border,
-      }}
-    >
-      <Ionicons name={tone.icon} size={15} color={tone.fg} />
-      <Text style={{ flex: 1, fontSize: rf(12), color: tone.fg, fontWeight: '600' }}>{label}</Text>
     </View>
   );
 }

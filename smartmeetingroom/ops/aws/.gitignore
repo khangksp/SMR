@@ -2,3 +2,5 @@
 *.tfstate*
 *.tfvars
 *.zip
+__pycache__/
+.pytest_cache/

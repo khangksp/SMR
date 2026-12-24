@@ -10,7 +10,7 @@ resource "aws_internet_gateway" "igw" {
   tags   = { Name = "smr-igw" }
 }
 
-# Hai mạng con công khai (ALB + ECS) và hai mạng con riêng (RDS) ở hai vùng sẵn sàng khác nhau.
+# Hai mạng con công khai (máy chủ) và hai mạng con riêng (RDS bắt buộc có hai) ở hai vùng sẵn sàng khác nhau.
 resource "aws_subnet" "public" {
   count                   = 2
   vpc_id                  = aws_vpc.main.id
@@ -63,49 +63,15 @@ resource "aws_vpc_endpoint" "s3" {
   tags            = { Name = "smr-s3" }
 }
 
-# ------------------------------------------------ nhóm bảo mật: mỗi tầng chỉ nhận từ tầng ngay trước nó
-resource "aws_security_group" "web" {
-  name        = "smr-web-sg"
-  description = "Tang web: nhan dien de tang ung dung cho vao"
-  vpc_id      = aws_vpc.main.id
-  # Luật nhận cổng 80 từ Load Balancer do ECS Express Mode tự gắn bằng nhóm bảo mật riêng của nó.
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-  tags = { Name = "smr-web-sg" }
-}
-
-resource "aws_security_group" "app" {
-  name        = "smr-app-sg"
-  description = "Tang ung dung: chi nhan tu tang web"
-  vpc_id      = aws_vpc.main.id
-  ingress {
-    from_port       = 5000
-    to_port         = 5000
-    protocol        = "tcp"
-    security_groups = [aws_security_group.web.id]
-  }
-  egress {
-    from_port   = 0
-    to_port     = 0
-    protocol    = "-1"
-    cidr_blocks = ["0.0.0.0/0"]
-  }
-  tags = { Name = "smr-app-sg" }
-}
-
 resource "aws_security_group" "db" {
   name        = "smr-db-sg"
-  description = "Tang du lieu: chi nhan MySQL tu tang ung dung"
+  description = "Tang du lieu: chi nhan MySQL tu tang ung dung" # đổi chữ này là AWS dựng lại cả nhóm
   vpc_id      = aws_vpc.main.id
   ingress {
     from_port       = 3306
     to_port         = 3306
     protocol        = "tcp"
-    security_groups = [aws_security_group.app.id]
+    security_groups = [aws_security_group.may_chu.id]
   }
   tags = { Name = "smr-db-sg" }
 }

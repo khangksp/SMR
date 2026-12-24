@@ -67,7 +67,7 @@ export function AiMeetingCard({ meetingId, isSecretary, reloadToken, triggerHapt
     Alert.alert(
       'Tạo dự thảo biên bản từ AI?',
       'Hệ thống lấy transcript đã hiệu đính và biên bản .docx do AI Meeting sinh, đổ vào dự thảo biên bản ' +
-        '(ghi đè nội dung dự thảo hiện tại). Bạn vẫn sửa lại được trước khi gửi Chủ trì duyệt. Mất khoảng 30 giây.',
+        '(ghi đè nội dung dự thảo hiện tại). Bạn vẫn sửa lại được trước khi gửi Chủ trì duyệt. Cuộc họp ngắn mất khoảng một phút, họp dài có thể vài phút.',
       [
         { text: 'Huỷ', style: 'cancel' },
         {

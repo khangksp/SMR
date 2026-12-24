@@ -1,5 +1,7 @@
 import logging
 
+from sqlalchemy.exc import IntegrityError, OperationalError
+
 from app.helpers.errors import AppError, ErrorCode
 from app.models import db
 from app.models.Meeting import Meeting
@@ -67,7 +69,7 @@ def _layout_seat_labels(chart):
     """Nhãn các ghế có trong sơ đồ (rỗng nếu cuộc họp chưa thiết kế sơ đồ)."""
     layout = chart.layout if isinstance(chart.layout, dict) else {}
     seats = layout.get("seats") if isinstance(layout.get("seats"), list) else []
-    return [s.get("label") for s in seats if isinstance(s, dict) and s.get("label")]
+    return list(dict.fromkeys(s.get("label") for s in seats if isinstance(s, dict) and s.get("label")))
 
 
 def assign_seat(meeting_id, data, current_user_id):
@@ -124,8 +126,15 @@ def assign_seat(meeting_id, data, current_user_id):
             db.session.add(assignment)
         db.session.commit()
         if displaced:
-            sync_auto_seats(meeting_id)
+            _sync_auto_seats_retrying(meeting_id)
         return assignment
+    except IntegrityError:
+        # Hai người bấm cùng một ghế cùng lúc: cả hai qua được bước kiểm tra ở trên, ràng buộc ở DB chặn người sau.
+        db.session.rollback()
+        mine = SeatingAssignment.query.filter_by(seating_chart_id=chart.id, user_id=user_id, vi_tri=vi_tri).first()
+        if mine:  # chính người đó bấm hai lần
+            return mine
+        raise AppError(ErrorCode.SEAT_TAKEN, f"Vị trí {vi_tri} vừa có người khác chọn.")
     except Exception as e:
         db.session.rollback()
         raise Exception(f"Đã xảy ra lỗi khi gán vị trí: {str(e)}")
@@ -233,13 +242,24 @@ def sync_auto_seats(meeting_id):
     return changed
 
 
+def _sync_auto_seats_retrying(meeting_id, attempts=3):
+    """Hai người điểm danh cùng lúc có thể cùng nhắm một ghế trống; DB chặn người sau thì xếp lại ghế khác."""
+    for left in range(attempts - 1, -1, -1):
+        try:
+            return sync_auto_seats(meeting_id)
+        except (IntegrityError, OperationalError):  # OperationalError: MySQL báo khoá chéo (deadlock)
+            db.session.rollback()
+            if not left:
+                raise
+
+
 def sync_auto_seats_and_notify(meeting_id):
     """Gọi sau mỗi lần điểm danh đổi. Lỗi xếp ghế không được làm hỏng việc điểm danh."""
     from app.extensions import socketio  # import muộn: giữ service dùng được khi không có socket
     from app.helpers.SocketRoomHelper import meeting_room_name
 
     try:
-        if sync_auto_seats(meeting_id):
+        if _sync_auto_seats_retrying(meeting_id):
             socketio.emit("seating_chart_updated", {"meeting_id": meeting_id}, room=meeting_room_name(meeting_id))
     except Exception as e:
         db.session.rollback()

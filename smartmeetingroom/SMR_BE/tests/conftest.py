@@ -10,7 +10,11 @@ os.environ["ROOM_ADMIN_EMAILS"] = ""
 os.environ["ALLOW_GUEST_INVITE"] = "true"  # test cũ có mời khách; test riêng tự tắt
 os.environ["CAMERA_CREDENTIALS"] = ""
 os.environ["CAMERA_ALLOWED_HOSTS"] = ""
-os.environ["SQLALCHEMY_DATABASE_URI"] = "sqlite:///:memory:"
+# Chạy trên MySQL: đặt TEST_DATABASE_URI. Mỗi test XOÁ SẠCH bảng nên chỉ nhận DB có tên bắt đầu bằng smr_test.
+_test_db = os.environ.get("TEST_DATABASE_URI") or "sqlite:///:memory:"
+if not _test_db.startswith("sqlite") and not _test_db.rsplit("/", 1)[-1].startswith("smr_test"):
+    raise SystemExit("TEST_DATABASE_URI phải trỏ vào DB tên smr_test..., không được dùng DB thật.")
+os.environ["SQLALCHEMY_DATABASE_URI"] = _test_db
 os.environ["UPLOAD_DIR"] = tempfile.mkdtemp(prefix="smr_be_test_uploads_")
 os.environ["S3_BUCKET"] = ""  # test lưu trên đĩa; test S3 tự đặt kho giả
 os.environ["SOCKETIO_MESSAGE_QUEUE"] = ""  # flask_socketio.test_client không hỗ trợ message queue

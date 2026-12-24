@@ -1,6 +1,6 @@
 import { create } from "zustand";
 
-import { clearLocalSession, hasSession, migrateLegacySession } from "@/api/client";
+import { clearLocalSession, hasSession, migrateLegacySession, waitForEmbeddedToken } from "@/api/client";
 import { queryClient } from "@/app/queryClient";
 import { disconnectSocket } from "@/services/socketClient";
 import { authService } from "@/services/authService";
@@ -37,6 +37,7 @@ export const useAuthStore = create<AuthState>((set) => ({
   isInitializing: true,
 
   async hydrate() {
+    await waitForEmbeddedToken();
     // Phiên cũ (token trong localStorage) → chuyển sang cookie một lần.
     await migrateLegacySession();
     // Còn cookie gia hạn là đủ để khôi phục phiên: /auth/me dính 401 sẽ được client.ts tự gia hạn.

@@ -11,6 +11,7 @@ import type { GuideStep } from './guides';
 
 const DIM = 'rgba(15, 23, 42, 0.72)';
 const PAD = 6; // khoảng chừa quanh chỗ được khoanh
+const RADIUS = 16; // bo góc chỗ được khoanh
 const BRAND = '#AD171C';
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -21,7 +22,7 @@ async function locate(step: GuideStep, screenH: number): Promise<Rect | null> {
   if (!v) return null;
   let r = await measure(v);
   if (!r) return null;
-  const fits = (q: Rect) => q.y >= 60 && q.y + q.h <= screenH - 90;
+  const fits = (q: Rect) => q.y >= 100 && q.y + q.h <= screenH - 90; // 100: dưới thanh trạng thái + tiêu đề màn
   if (!fits(r) && step.scroll) {
     const sc = scrollers.get(step.scroll);
     if (sc?.view) {
@@ -73,14 +74,17 @@ export function GuideOverlay() {
   const W = size?.w ?? 0;
   const H = size?.h ?? 0;
 
+  // Chừa 4 dp ở hai mép màn để góc bo không bị cắt
+  const left = rect ? Math.max(4, rect.x - PAD) : 0;
   const hole = rect
     ? {
-        x: Math.max(0, rect.x - PAD),
+        x: left,
         y: Math.max(0, rect.y - PAD),
-        w: Math.min(W, rect.w + PAD * 2),
+        w: Math.min(W - 4, rect.x + rect.w + PAD) - left,
         h: rect.h + PAD * 2,
       }
     : null;
+  const reach = W + H; // độ dày viền tối: đủ phủ hết màn từ bất kỳ vị trí nào
 
   // Thanh số bước + Bỏ qua ở trên; nếu chỗ được khoanh nằm sát mép trên thì dời xuống đáy cho khỏi che
   const barTop = insets.top + 10;
@@ -112,11 +116,19 @@ export function GuideOverlay() {
         {/* Nền tối, chừa lỗ ở chỗ đang nói tới */}
         {hole ? (
           <>
-            <View style={[st.dim, { left: 0, top: 0, width: W, height: hole.y }]} />
-            <View style={[st.dim, { left: 0, top: hole.y + hole.h, width: W, height: Math.max(0, H - hole.y - hole.h) }]} />
-            <View style={[st.dim, { left: 0, top: hole.y, width: hole.x, height: hole.h }]} />
+            {/* Một viền rất dày làm nền tối: mép trong của viền tự bo theo chỗ được khoanh */}
             <View
-              style={[st.dim, { left: hole.x + hole.w, top: hole.y, width: Math.max(0, W - hole.x - hole.w), height: hole.h }]}
+              style={[
+                st.dim,
+                {
+                  left: hole.x - reach,
+                  top: hole.y - reach,
+                  width: hole.w + reach * 2,
+                  height: hole.h + reach * 2,
+                  borderWidth: reach,
+                  borderRadius: reach + RADIUS,
+                },
+              ]}
             />
             <Animated.View
               pointerEvents="none"
@@ -167,10 +179,10 @@ export function GuideOverlay() {
 
 const st = StyleSheet.create({
   root: { flex: 1 },
-  dim: { position: 'absolute', backgroundColor: DIM },
+  dim: { position: 'absolute', borderColor: DIM },
   ring: {
     position: 'absolute',
-    borderRadius: 12,
+    borderRadius: RADIUS,
     borderWidth: 2,
     borderColor: '#FFFFFF',
   },

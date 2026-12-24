@@ -1,5 +1,5 @@
 import { useCallback, useRef, useSyncExternalStore } from 'react';
-import type { NativeScrollEvent, NativeSyntheticEvent, ScrollView, View } from 'react-native';
+import { Platform, StatusBar, type NativeScrollEvent, type NativeSyntheticEvent, type ScrollView, type View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
 import * as SecureStore from 'expo-secure-store';
 
@@ -39,7 +39,9 @@ export function measureView(v: View): Promise<Rect | null> {
     try {
       v.measureInWindow((x, y, w, h) => {
         clearTimeout(t);
-        resolve(w > 0 && h > 0 ? { x, y, w, h } : null);
+        // Android tràn viền: y trả về đã trừ thanh trạng thái, còn lớp phủ vẽ từ mép trên màn hình.
+        const top = Platform.OS === 'android' ? (StatusBar.currentHeight ?? 0) : 0;
+        resolve(w > 0 && h > 0 ? { x, y: y + top, w, h } : null);
       });
     } catch {
       clearTimeout(t);

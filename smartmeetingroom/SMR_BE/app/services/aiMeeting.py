@@ -22,12 +22,15 @@ from app.helpers.logger import setup_logger
 from app.models import db
 from app.models.MeetingMinutes import MeetingMinutes
 from app.models.MeetingRecording import MeetingRecording
-from app.models.enums import TrangThaiBienBan, TrangThaiSTT, VaiTro
+from app.models.enums import TrangThaiBienBan, TrangThaiCuocHop, TrangThaiSTT, VaiTro
 from app.services.meeting import get_meeting_by_id
 from app.services.meetingParticipant import assert_participant, assert_role
+from app.services.minutesEditor import event_info
 
 # Tab "AI Meeting" (trạng thái tích hợp, transcript cả phiên, nhiệm vụ BCTM) chỉ dành cho người điều hành.
 AI_TAB_ROLES = [VaiTro.CHU_TRI, VaiTro.THU_KY]
+
+NO_SPEECH_ERROR = "Không nghe ra lời nói trong bản ghi. Hãy mở nghe lại: có tiếng thì gửi lại, không có thì ghi tay phần này."
 
 logger = setup_logger()
 
@@ -68,10 +71,16 @@ def _transcribe_sync(app, recording_id):
                 speaker,
                 chuc_danh=chuc_danh,
                 mime=_MIME_BY_EXT.get(ext, "application/octet-stream"),
+                event=event_info(meeting),
             )
-            recording.transcript = result["text"]
             recording.stt_record_id = result.get("record_id")
-            recording.stt_status = TrangThaiSTT.HOAN_THANH
+            if (result["text"] or "").strip():
+                recording.transcript = result["text"]
+                recording.stt_status = TrangThaiSTT.HOAN_THANH
+            else:
+                # Báo lỗi thay vì "xong" với chữ trống, để Thư ký biết mà ghi tay phần này.
+                recording.stt_status = TrangThaiSTT.LOI
+                recording.stt_error = NO_SPEECH_ERROR
         except AIMeetingError as e:
             recording.stt_status = TrangThaiSTT.LOI
             recording.stt_error = str(e)
@@ -83,6 +92,25 @@ def _transcribe_sync(app, recording_id):
         recording.stt_updated_at = datetime.now(timezone.utc)
         db.session.commit()
         _emit_recording_updated(recording)
+        prepare_minutes(meeting)
+
+
+def prepare_minutes(meeting):
+    """Họp đã kết thúc và mọi bản ghi đã thành chữ: nhờ AI Meeting soạn sẵn ở nền, Thư ký bấm tạo biên bản là có ngay."""
+    states = {r.stt_status for r in MeetingRecording.query.filter_by(meeting_id=meeting.id)}
+    if (
+        meeting.trang_thai == TrangThaiCuocHop.DA_KET_THUC
+        and TrangThaiSTT.HOAN_THANH in states
+        and not states & {TrangThaiSTT.CHO_XU_LY, TrangThaiSTT.DANG_XU_LY}
+    ):
+        socketio.start_background_task(_prepare_sync, meeting.effective_ai_meeting_id, event_info(meeting))
+
+
+def _prepare_sync(ai_meeting_id, event):
+    try:
+        ai.export_transcript(ai_meeting_id, fmt="docx", event=event)
+    except AIMeetingError as e:  # chỉ là làm trước cho nhanh, Thư ký bấm thì vẫn soạn lại từ đầu
+        logger.warning(f"Chưa soạn sẵn được biên bản {ai_meeting_id}: {e}")
 
 
 def queue_transcription(recording):
@@ -143,7 +171,7 @@ def get_ai_status(meeting_id, current_user_id):
 def get_transcript(meeting_id, current_user_id):
     assert_role(meeting_id, current_user_id, AI_TAB_ROLES)
     meeting = get_meeting_by_id(meeting_id)
-    return ai.export_transcript(meeting.effective_ai_meeting_id, fmt="txt")
+    return ai.export_transcript(meeting.effective_ai_meeting_id, fmt="txt", event=event_info(meeting))
 
 
 def create_ai_minutes_draft(meeting_id, current_user_id):
@@ -156,11 +184,12 @@ def create_ai_minutes_draft(meeting_id, current_user_id):
         raise AppError(ErrorCode.INVALID_STATE, "Biên bản đã gửi duyệt/công bố, không thể ghi đè bằng bản AI.")
 
     ai_id = meeting.effective_ai_meeting_id
-    transcript = ai.export_transcript(ai_id, fmt="txt")
+    event = event_info(meeting)
+    transcript = ai.export_transcript(ai_id, fmt="txt", event=event)
     docx_bytes = None
     docx_error = None
     try:
-        docx_bytes = ai.export_transcript(ai_id, fmt="docx")
+        docx_bytes = ai.export_transcript(ai_id, fmt="docx", event=event)
     except AIMeetingError as e:  # transcript có rồi thì vẫn đổ vào dự thảo, chỉ thiếu file .docx
         docx_error = str(e)
         logger.warning(f"Không lấy được biên bản .docx từ AI Meeting cho cuộc họp {meeting_id}: {e}")

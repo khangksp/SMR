@@ -1,0 +1,6 @@
+{$TEN_MIEN} {
+	reverse_proxy gateway:80 {
+		# gateway/smr/real_ip.conf đọc IP thật của người dùng ở header này
+		header_up CF-Connecting-IP {remote_host}
+	}
+}

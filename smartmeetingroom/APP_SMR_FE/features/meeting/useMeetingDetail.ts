@@ -306,6 +306,7 @@ export function useMeetingDetail(meetingId: number, initialTab?: string) {
   const onMeetingEvent = (data: { meeting_id?: number }) => {
     if (!data || data.meeting_id === undefined || data.meeting_id === meetingId) scheduleReload();
   };
+  useSocketEvent('connect', () => scheduleReload()); // vừa nối lại sau khi rớt mạng: lấy những gì đã lỡ
   useSocketEvent('attendance_updated', () => scheduleReload());
   useSocketEvent('speaking_queue_updated', () => scheduleReload());
   useSocketEvent('voting_started', () => scheduleReload());

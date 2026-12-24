@@ -22,6 +22,7 @@ import { MeetingModals } from '@/features/meeting/MeetingModals';
 import { styles } from '@/features/meeting/styles';
 import { useMeetingDetail } from '@/features/meeting/useMeetingDetail';
 import { MeetingCallBar } from '@/features/meeting/MeetingCallBar';
+import { SpeakingTurnRecorderBar } from '@/features/meeting/SpeakingTurnRecorderBar';
 import { AgendaTab } from '@/features/meeting/tabs/AgendaTab';
 import { DocumentsTab } from '@/features/meeting/tabs/DocumentsTab';
 import { ParticipantsTab } from '@/features/meeting/tabs/ParticipantsTab';
@@ -524,6 +525,7 @@ export default function MeetingDetailScreen() {
           </ScrollView>
           </View>
 
+          <SpeakingTurnRecorderBar />
           {activeTab === 'AGENDA' && <AgendaTab />}
           {activeTab === 'DOCUMENTS' && <DocumentsTab />}
           {activeTab === 'PARTICIPANTS' && <ParticipantsTab />}

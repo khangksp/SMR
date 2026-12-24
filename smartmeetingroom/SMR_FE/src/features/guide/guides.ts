@@ -43,7 +43,7 @@ const HEADER_STEPS: GuideStep[] = [
     sel: '[data-tour="help"]',
     title: "Xem lại hướng dẫn",
     body: "Hướng dẫn chỉ tự hiện lần đầu. Sau này quên cách dùng trang nào thì mở trang đó rồi bấm dấu hỏi này.",
-    placement: "bottomRight",
+    placement: "bottom",
   },
 ];
 
@@ -120,7 +120,7 @@ export const GUIDES: Guide[] = [
         sel: '[data-tour="meetings-filter"]',
         title: "Tìm và lọc",
         body: "Gõ tên cuộc họp để tìm, hoặc lọc theo trạng thái như đang chuẩn bị, đã lên lịch, đang diễn ra.",
-        placement: "bottomLeft",
+        placement: "bottom",
       },
       {
         sel: '[data-tour="meetings-list"] .ant-table-tbody > tr:not(.ant-table-placeholder)',
@@ -284,10 +284,10 @@ export const GUIDES: Guide[] = [
         placement: "bottomRight",
       },
       {
-        sel: ".tk-board",
+        sel: ".tk-board .tk-card",
         title: "Bảng công việc",
-        body: "Ba cột Chưa làm, Đang làm, Hoàn thành. Kéo thẻ sang cột khác để đổi trạng thái, bấm vào thẻ để xem nội dung và người cùng làm.",
-        placement: "top",
+        body: "Mỗi thẻ là một việc, nằm ở cột Chưa làm, Đang làm hoặc Hoàn thành. Kéo thẻ sang cột khác để đổi trạng thái, bấm vào thẻ để xem nội dung và người cùng làm.",
+        placement: "bottom",
       },
     ],
   },
@@ -310,10 +310,10 @@ export const GUIDES: Guide[] = [
         placement: "bottom",
       },
       {
-        sel: ".ant-card .ant-table",
+        sel: ".ant-card .ant-table-tbody > tr > td:first-child",
         title: "Danh sách",
         body: "Bấm vào một dòng để trả lời hoặc xem kết quả.",
-        placement: "top",
+        placement: "bottom",
       },
     ],
   },

@@ -1,0 +1,39 @@
+# Chạy trên máy EC2 (cách dựng: ops/aws/README.md). smr_aws.py ghi sẵn COMPOSE_FILE vào .env của máy chủ, nên ssh vào
+# rồi thì chỉ cần gõ:  docker compose ps | docker compose logs -f api | docker compose up -d --build
+#
+# Khác bản chạy ở máy cá nhân:
+#   - Caddy đứng trước gateway, tự xin và gia hạn chứng chỉ https (micro, chia sẻ màn hình, đăng nhập Google cần https)
+#   - CSDL là Amazon RDS (tự sao lưu hằng ngày); tệp tải lên nằm ở Amazon S3 (khai trong SMR_BE/.env)
+services:
+  https:
+    image: caddy:2-alpine
+    environment:
+      TEN_MIEN: ${TEN_MIEN:?Đặt TEN_MIEN trong .env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./ops/aws/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data   # chứng chỉ: mất là phải xin lại, mà số lần xin mỗi tuần có giới hạn
+    restart: unless-stopped
+    networks: [smr-net]
+
+  gateway:
+    ports: !reset []
+
+  api:
+    environment:
+      DB_HOST: ${DB_HOST:?Đặt DB_HOST trong .env}
+      DB_USER: smr
+      OPS_BACKUP_DIR: ""   # RDS tự sao lưu
+    depends_on: !override
+      redis:
+        condition: service_started
+
+  db:
+    profiles: [khong-dung]
+  backup:
+    profiles: [khong-dung]
+
+volumes:
+  caddy_data:

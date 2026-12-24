@@ -65,13 +65,16 @@ def test_upload_recording_queues_stt_and_stores_transcript(client, meeting, monk
     _run_background_inline(monkeypatch)
     calls = {}
 
-    def fake_post(url, data=None, files=None, timeout=None):
+    def fake_post(url, data=None, files=None, headers=None, timeout=None):
         calls["url"] = url
         calls["data"] = data
+        calls["headers"] = headers
         calls["filename"] = files["file"][0]
+        calls["event"] = json.loads(data["su_kien"])
         return _Resp(200, text='   \n {"success": true, "text": "Xin chào cả nhà", "record_id": 77, "num_segments": 2}')
 
     monkeypatch.setattr(AIMeetingClient.requests, "post", fake_post)
+    monkeypatch.setattr(AIMeetingClient.Config, "AI_MEETING_API_KEY", "khoa-thu")
 
     resp = client.post(
         f"/api/v1/meetings/{meeting['id']}/recordings",
@@ -87,9 +90,11 @@ def test_upload_recording_queues_stt_and_stores_transcript(client, meeting, monk
     assert rec.transcript == "Xin chào cả nhà"
     assert rec.stt_record_id == 77
     assert calls["url"].endswith("/api/meeting/utterance")
+    assert calls["headers"] == {"X-API-Key": "khoa-thu"}
     assert calls["data"]["ID_cuoc_hop"] == f"SMR-{meeting['id']}"
     assert calls["data"]["ho_va_ten"] == "Thư Ký AI"  # người ghi = người nói
     assert calls["filename"] == "ghi-am.m4a"
+    assert {p["ho_va_ten"] for p in calls["event"]["danh_sach_tham_gia"]} >= {"Thư Ký AI"}
 
     listed = client.get(f"/api/v1/meetings/{meeting['id']}/recordings", headers=meeting["chair"]).get_json()["data"]
     assert listed[0]["stt_status"] == "HOAN_THANH" and listed[0]["transcript"] == "Xin chào cả nhà"
@@ -99,7 +104,7 @@ def test_stt_failure_marks_recording_and_retranscribe_works(client, meeting, mon
     _run_background_inline(monkeypatch)
     attempts = {"n": 0}
 
-    def fake_post(url, data=None, files=None, timeout=None):
+    def fake_post(url, data=None, files=None, headers=None, timeout=None):
         attempts["n"] += 1
         if attempts["n"] == 1:
             return _Resp(503, text="Máy chủ STT chưa sẵn sàng")
@@ -122,6 +127,21 @@ def test_stt_failure_marks_recording_and_retranscribe_works(client, meeting, mon
     assert rec.stt_status == TrangThaiSTT.HOAN_THANH and rec.transcript == "Lần hai OK"
 
 
+def test_recording_without_speech_is_error_not_done(client, meeting, monkeypatch):
+    _run_background_inline(monkeypatch)
+    monkeypatch.setattr(
+        AIMeetingClient.requests, "post", lambda *a, **k: _Resp(200, text='{"success": true, "text": " ", "record_id": 9}')
+    )
+    resp = client.post(
+        f"/api/v1/meetings/{meeting['id']}/recordings",
+        data={"file": (io.BytesIO(b"\x00" * 10), "im-lang.m4a")},
+        headers=meeting["sec"],
+        content_type="multipart/form-data",
+    )
+    rec = db.session.get(MeetingRecording, resp.get_json()["data"]["id"])
+    assert rec.stt_status == TrangThaiSTT.LOI and "Không nghe ra lời nói" in rec.stt_error
+
+
 def test_upload_when_integration_disabled_marks_tat(client, meeting, monkeypatch):
     monkeypatch.setattr(AIMeetingClient.Config, "AI_MEETING_STT_URL", "")
     resp = client.post(
@@ -135,14 +155,16 @@ def test_upload_when_integration_disabled_marks_tat(client, meeting, monkeypatch
 
 
 def test_ai_minutes_draft_fills_transcript_and_docx(client, meeting, monkeypatch):
-    def fake_get(url, params=None, timeout=None):
+    def fake_get(url, params=None, headers=None, timeout=None, json=None):
+        assert [p["ho_va_ten"] for p in json["danh_sach_tham_gia"]][1] == "Thư Ký AI"  # đủ người dự, chủ trì đứng đầu
+        assert json["ngay_dien_ra"] and json["thu_ky"] == "Thư Ký AI" and json["chu_tri"] and len(json["danh_sach_tham_gia"]) == 2
         if url.endswith("/export") and params["format"] == "txt":
             return _Resp(200, text="[Thư Ký AI]: Nội dung họp...")
         if url.endswith("/export") and params["format"] == "docx":
             return _Resp(200, content=b"PK\x03\x04docx")
         return _Resp(404, text="not found")
 
-    monkeypatch.setattr(AIMeetingClient.requests, "get", fake_get)
+    monkeypatch.setattr(AIMeetingClient.requests, "post", fake_get)
 
     # thành viên thường không được tạo
     resp = client.post(f"/api/v1/meetings/{meeting['id']}/ai/minutes-draft", headers=meeting["chair"])
@@ -161,8 +183,54 @@ def test_ai_minutes_draft_fills_transcript_and_docx(client, meeting, monkeypatch
     assert resp.status_code == 400 and resp.get_json()["code"] == "INVALID_STATE"
 
 
+def test_export_asks_again_when_ai_gateway_times_out(monkeypatch):
+    replies = [_Resp(504, text="gateway"), _Resp(504, text="gateway"), _Resp(200, text="[An]: xin chào")]
+    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda *a, **k: replies.pop(0))
+    monkeypatch.setattr(AIMeetingClient.time, "sleep", lambda _s: None)
+    assert AIMeetingClient.export_transcript("SMR-1") == "[An]: xin chào" and not replies
+
+
+def test_export_falls_back_to_get_on_older_ai_meeting(monkeypatch):
+    monkeypatch.setattr(AIMeetingClient.requests, "post", lambda *a, **k: _Resp(405, text="Method Not Allowed"))
+    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda *a, **k: _Resp(200, text="[An]: xin chào"))
+    assert AIMeetingClient.export_transcript("SMR-1", event={"dia_diem": "A1"}) == "[An]: xin chào"
+
+
+def test_minutes_are_prepared_once_meeting_ended_and_all_recordings_are_text(client, meeting, monkeypatch):
+    _run_background_inline(monkeypatch)
+    asked = []
+
+    def fake_post(url, data=None, json=None, **kw):
+        if url.endswith("/utterance"):
+            return _Resp(200, text='{"success": true, "text": "Xin chào", "record_id": 1}')
+        asked.append((kw["params"]["format"], json["danh_sach_tham_gia"]))
+        return _Resp(200, content=b"PK docx")
+
+    monkeypatch.setattr(AIMeetingClient.requests, "post", fake_post)
+
+    def upload():
+        return client.post(
+            f"/api/v1/meetings/{meeting['id']}/recordings",
+            data={"file": (io.BytesIO(b"\x00" * 10), "a.m4a")},
+            headers=meeting["sec"],
+            content_type="multipart/form-data",
+        ).get_json()["data"]["id"]
+
+    rec_id = upload()
+    assert not asked  # đang họp thì chưa soạn
+    rec = db.session.get(MeetingRecording, rec_id)
+    rec.stt_status = TrangThaiSTT.DANG_XU_LY
+    db.session.commit()
+    assert client.post(f"/api/v1/meetings/{meeting['id']}/end", headers=meeting["sec"]).status_code == 200
+    assert not asked  # còn bản ghi chưa thành chữ
+    rec.stt_status = TrangThaiSTT.LOI
+    db.session.commit()
+    client.post(f"/api/v1/meetings/{meeting['id']}/recordings/{rec_id}/transcribe", headers=meeting["sec"])
+    assert [f for f, _ in asked] == ["docx"] and len(asked[0][1]) == 2
+
+
 def test_ai_minutes_draft_when_stt_has_nothing_returns_404(client, meeting, monkeypatch):
-    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, params=None, timeout=None: _Resp(404, text="x"))
+    monkeypatch.setattr(AIMeetingClient.requests, "post", lambda *a, **k: _Resp(404, text="x"))
     resp = client.post(f"/api/v1/meetings/{meeting['id']}/ai/minutes-draft", headers=meeting["sec"])
     assert resp.status_code == 404
 
@@ -181,7 +249,7 @@ def test_bctm_tasks_normalized(client, meeting, monkeypatch):
              "R": {"ho_va_ten": "Khang", "chuc_vu": "NV", "ma_tai_khoan": "1"}, "A": {"ho_va_ten": ""}, "C": {}, "I": None}
         ],
     }
-    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, timeout=None: _Resp(200, json_data=payload))
+    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, headers=None, timeout=None: _Resp(200, json_data=payload))
 
     resp = client.get(f"/api/v1/meetings/{meeting['id']}/ai/tasks", headers=meeting["chair"])
     assert resp.status_code == 200
@@ -195,7 +263,7 @@ def test_bctm_tasks_normalized(client, meeting, monkeypatch):
 
 def test_ai_status_reports_counts_and_stt_summary(client, meeting, monkeypatch):
     summary = {"total": 1, "meetings": [{"id_cuoc_hop": f"SMR-{meeting['id']}", "so_luot_noi": 3, "nguoi_noi": ["A"]}]}
-    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, timeout=None: _Resp(200, json_data=summary))
+    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, headers=None, timeout=None: _Resp(200, json_data=summary))
     resp = client.get(f"/api/v1/meetings/{meeting['id']}/ai/status", headers=meeting["chair"])
     assert resp.status_code == 200
     data = resp.get_json()["data"]
@@ -230,7 +298,7 @@ def test_ai_tab_endpoints_are_for_chair_and_secretary_only(client, make_user, mo
 
 def test_ai_status_and_errors_do_not_leak_service_address(client, meeting, monkeypatch):
     # status không còn trả địa chỉ STT/chatbot
-    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, timeout=None: _Resp(200, json_data={"meetings": []}))
+    monkeypatch.setattr(AIMeetingClient.requests, "get", lambda url, headers=None, timeout=None: _Resp(200, json_data={"meetings": []}))
     data = client.get(f"/api/v1/meetings/{meeting['id']}/ai/status", headers=meeting["chair"]).get_json()["data"]
     assert "stt_url" not in data and "chatbot_url" not in data
 

@@ -693,6 +693,7 @@ export function Room3DView({
               items={items}
               viewKey={activeView}
               screen={share ? scene.tvScreen : null}
+              tv={scene.tvScreen}
               onShot={setShotIds}
             />
             <CameraBounds enabled={!locked} scene={scene} />

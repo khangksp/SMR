@@ -1402,6 +1402,7 @@ body {
   font-weight: 600;
   color: #64748b;
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 .smr-guide .ant-tour-actions {
   flex: 1;
@@ -1469,6 +1470,9 @@ body {
 @media (max-width: 480px) { .stage-lock { max-width: 170px; font-size: 11px; } }
 
 /* Màn hình chia sẻ phóng to từ TV trong phòng 3D */
+/* Lớp phòng 3D nằm dưới các nút sân khấu, trừ lúc mở bảng "Chọn góc nhìn" thì phủ lên hết (nút Tài liệu, thanh trên). */
+.stage-3d { position: absolute; inset: 0; isolation: isolate; }
+.stage-3d:has([role="dialog"]) { z-index: 6; }
 .share-big { position: absolute; inset: 0; background: #000; }
 .share-big video { width: 100%; height: 100%; object-fit: contain; display: block; }
 .share-big__wait { position: absolute; inset: 0; display: grid; place-items: center; color: rgba(255, 255, 255, 0.7); }

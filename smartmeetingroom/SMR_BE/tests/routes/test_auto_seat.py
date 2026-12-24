@@ -2,6 +2,9 @@
 
 from datetime import date, timedelta
 
+import pytest
+from sqlalchemy.exc import IntegrityError
+
 from app.helpers.QRTokenHelper import create_pass_token
 from app.models import db
 from app.models.Meeting import Meeting
@@ -9,7 +12,7 @@ from app.models.SeatingChart.seating_assignment import SeatingAssignment
 from app.models.enums import HinhThucThamDu, TrangThaiCuocHop, TrangThaiDiemDanh
 from app.services.meetingParticipant import get_participant
 from app.services.room import create_room, set_room_seat_layout
-from app.services.seatingChart import get_or_create_chart
+from app.services.seatingChart import get_or_create_chart, sync_auto_seats_and_notify
 from tests.helpers import mark_in_progress
 
 
@@ -211,3 +214,39 @@ def test_finished_meeting_keeps_seats_as_memory(client, make_user):
         headers=s.sec_h,
     )
     assert s.seats(m)[s.an["id"]] == ("A1", True)
+
+
+def test_database_refuses_two_people_on_one_seat(client, make_user):
+    s = Scene(client, make_user)
+    m = s.meeting()
+    assert s.assign(m, s.an, "A1", s.an_h).status_code in (200, 201)
+    chart_id = get_or_create_chart(m.id).id
+    db.session.add(SeatingAssignment(seating_chart_id=chart_id, user_id=s.binh["id"], vi_tri="A1", tu_dong=False))
+    with pytest.raises(IntegrityError):
+        db.session.commit()
+    db.session.rollback()
+
+
+def test_seat_race_reports_taken_and_auto_seat_retries(client, make_user, monkeypatch):
+    s = Scene(client, make_user)
+    m = s.meeting()
+    real_commit = db.session.commit
+    state = {"fail": 1}
+
+    def commit_once_raced():
+        if state["fail"]:
+            state["fail"] -= 1
+            raise IntegrityError("INSERT", {}, Exception("Duplicate entry"))
+        return real_commit()
+
+    get_or_create_chart(m.id)
+    monkeypatch.setattr(db.session, "commit", commit_once_raced)
+    resp = s.assign(m, s.an, "A1", s.an_h)
+    assert resp.status_code == 409 and resp.get_json()["code"] == "SEAT_TAKEN"
+
+    mark = get_participant(m.id, s.binh["id"])
+    mark.attendance_status = TrangThaiDiemDanh.CO_MAT
+    real_commit()
+    state["fail"] = 1
+    sync_auto_seats_and_notify(m.id)
+    assert s.seats(m)[s.binh["id"]] == ("A1", True)

@@ -53,7 +53,7 @@ interface AiMeetingTabProps {
 
 /**
  * Tab "AI Meeting": mỗi bản ghi âm được gửi như 1 lượt nói của người ghi → transcript; Thư ký lấy
- * transcript + biên bản .docx (Gemini) đổ thẳng vào dự thảo biên bản. Giao việc làm ở trang soạn biên bản.
+ * transcript + biên bản .docx đổ thẳng vào dự thảo biên bản. Giao việc làm ở trang soạn biên bản.
  */
 export function AiMeetingTab({ meetingId }: AiMeetingTabProps) {
   const { message: messageApi, modal } = App.useApp();
@@ -125,9 +125,9 @@ export function AiMeetingTab({ meetingId }: AiMeetingTabProps) {
     modal.confirm({
       title: minutes ? "Ghi đè dự thảo biên bản hiện tại?" : "Tạo dự thảo biên bản từ AI?",
       content:
-        "Hệ thống lấy transcript đã hiệu đính và biên bản .docx do AI Meeting sinh (Gemini) đổ vào phần " +
+        "Hệ thống lấy transcript đã hiệu đính và biên bản .docx do AI Meeting soạn đổ vào phần " +
         '"Nội dung chính" + file đính kèm của dự thảo. Bạn vẫn chỉnh sửa được trước khi gửi Chủ trì duyệt. ' +
-        "Quá trình mất khoảng 30 giây.",
+        "Cuộc họp ngắn mất khoảng một phút, cuộc họp dài có thể mất vài phút.",
       okText: "Tạo dự thảo",
       cancelText: "Huỷ",
       onOk: () => draftMutation.mutateAsync().then(() => undefined),
@@ -340,8 +340,8 @@ export function AiMeetingTab({ meetingId }: AiMeetingTabProps) {
         }
       >
         <Text type="secondary">
-          AI Meeting ghép transcript của mọi lượt nói (đã hiệu đính tên người, thuật ngữ) và sinh biên bản .docx theo mẫu Viện
-          bằng Gemini. Thư ký đổ vào dự thảo rồi sửa lại trước khi gửi Chủ trì duyệt như bình thường.
+          AI Meeting ghép transcript của mọi lượt nói (đã hiệu đính tên người, thuật ngữ) và soạn biên bản .docx theo mẫu
+          Viện. Thư ký đổ vào dự thảo rồi sửa lại trước khi gửi Chủ trì duyệt như bình thường.
           {minutes && (
             <>
               {" "}

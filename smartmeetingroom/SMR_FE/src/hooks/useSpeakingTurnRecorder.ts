@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
+import { ApiClientError } from "@/api/client";
 import { meetingRecordingService } from "@/services/meetingRecordingService";
 import type { SpeakingRequest } from "@/types";
 import { isSpeakingNow } from "@/types/speakingRequest";
@@ -29,6 +30,21 @@ const UPLOAD_ATTEMPTS = 4;
 
 /** Đỉnh biên độ (0–1) thấp hơn ngưỡng này suốt lượt = micro không thu được gì (nền yên tĩnh thật cũng cỡ 0.005+). */
 const SILENT_PEAK = 0.002;
+
+/** Đo 23/12/2026: bản ghi chép được lời đều có đỉnh từ 0.019, bản không chép được đều dưới 0.015 → nhắc nói gần micro. */
+const QUIET_PEAK = 0.015;
+const QUIET_HINT = "Micro thu rất nhỏ, có thể không chép được lời. Hãy nói gần micro hơn hoặc kiểm tra micro.";
+
+type Clip = { meetingId: number; file: File; durationSec: number; requestId: number };
+
+// Bản ghi chưa tải lên được. Để ngoài hook nên đổi trang trong web vẫn còn; tải lại trang thì mất.
+const pending: Clip[] = [];
+let flushing = false;
+const RESEND_MS = 30_000;
+
+/** Máy chủ từ chối hẳn (hết quyền, tệp sai): gửi lại cũng vô ích. Mất mạng có status 0. */
+const isRefused = (e: unknown) =>
+  e instanceof ApiClientError && e.status >= 400 && e.status < 500 && ![401, 408, 429].includes(e.status);
 
 /** Định dạng trình duyệt ghi được: Chrome/Edge/Firefox ra webm-opus, Safari ra mp4. */
 function pickFormat(): { mimeType: string; ext: string } | null {
@@ -79,6 +95,46 @@ export function useSpeakingTurnRecorder({
   meetingIdRef.current = meetingId;
   desiredRef.current = desiredTurn;
 
+  const flushPending = useCallback(async () => {
+    if (flushing || !pending.length) return; // lượt đang gửi sẽ gửi luôn các bản vừa thêm
+    flushing = true;
+    // Đang ghi lượt mới thì không đè dải "đang ghi"
+    const show = (p: Phase, m: string | null) => {
+      if (activeTurnRef.current != null) return;
+      setPhase(p);
+      setMessage(m);
+    };
+    try {
+      while (pending.length) {
+        show("uploading", null);
+        const clip = pending[0];
+        // Qua 4G/5G mạng hay rớt vài giây: thử lại vài lần trước khi báo, đừng để mất cả lượt nói.
+        for (let attempt = 1; ; attempt++) {
+          try {
+            await meetingRecordingService.upload(clip.meetingId, clip.file, clip.durationSec, clip.requestId);
+            break;
+          } catch (err) {
+            if (attempt >= UPLOAD_ATTEMPTS || isRefused(err)) throw err;
+            await new Promise((r) => setTimeout(r, 2000 * attempt));
+          }
+        }
+        pending.shift();
+      }
+      show("idle", null);
+    } catch (e) {
+      const why = (e instanceof Error ? e.message : "Không tải được bản ghi lượt phát biểu").replace(/\.?$/, ".");
+      if (isRefused(e)) pending.shift();
+      show("error", isRefused(e) ? why : `${why} Bản ghi vẫn được giữ và sẽ tự gửi lại. Đừng đóng trang này.`);
+    } finally {
+      flushing = false;
+    }
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => void flushPending(), RESEND_MS);
+    return () => clearInterval(timer);
+  }, [flushPending]);
+
   useEffect(() => {
     const target = () => (desiredRef.current === failedTurnRef.current ? null : desiredRef.current);
 
@@ -103,6 +159,9 @@ export function useSpeakingTurnRecorder({
           timer: setInterval(() => {
             analyser.getFloatTimeDomainData(buf);
             for (const v of buf) peakRef.current = Math.max(peakRef.current, Math.abs(v));
+            if (ctx.state !== "running" || Date.now() - startedAtRef.current < 4000) return;
+            const quiet = peakRef.current < QUIET_PEAK;
+            setMessage((m) => (quiet ? (m ?? QUIET_HINT) : m === QUIET_HINT ? null : m));
           }, 200),
         };
       } catch {
@@ -149,12 +208,12 @@ export function useSpeakingTurnRecorder({
         // Cắt khối mỗi giây: lỡ tab bị đóng giữa chừng thì phần đã ghi vẫn còn trong bộ nhớ.
         rec.start(1000);
         leaseRef.current = lease;
+        startedAtRef.current = Date.now();
         startMeter(stream);
         recorderRef.current = rec;
         formatRef.current = format;
         // Ghi nhận ngay cả khi lượt vừa kết thúc trong lúc chờ quyền — micro ĐÃ bật, vòng lặp phải
         // thấy để tắt.
-        startedAtRef.current = Date.now();
         activeTurnRef.current = requestId;
         setSeconds(0);
         setPhase("recording");
@@ -202,29 +261,17 @@ export function useSpeakingTurnRecorder({
         return;
       }
 
-      setPhase("uploading");
-      try {
-        const stamp = new Date();
-        const name = `phat-bieu-${requestId}-${stamp.getHours()}${String(stamp.getMinutes()).padStart(2, "0")}.${format.ext}`;
-        const blob = new Blob(chunksRef.current, { type: format.mimeType.split(";")[0] });
-        chunksRef.current = [];
-        const file = new File([blob], name, { type: blob.type });
-        // Qua 4G/5G mạng hay rớt vài giây: thử lại vài lần trước khi bỏ cuộc, đừng để mất cả lượt nói.
-        for (let attempt = 1; ; attempt++) {
-          try {
-            await meetingRecordingService.upload(meetingIdRef.current, file, durationSec, requestId);
-            break;
-          } catch (err) {
-            if (attempt >= UPLOAD_ATTEMPTS) throw err;
-            await new Promise((r) => setTimeout(r, 2000 * attempt));
-          }
-        }
-        setPhase("idle");
-        setMessage(null);
-      } catch (e) {
-        setPhase("error");
-        setMessage(e instanceof Error ? e.message : "Không tải được bản ghi lượt phát biểu.");
-      }
+      const stamp = new Date();
+      const name = `phat-bieu-${requestId}-${stamp.getHours()}${String(stamp.getMinutes()).padStart(2, "0")}.${format.ext}`;
+      const blob = new Blob(chunksRef.current, { type: format.mimeType.split(";")[0] });
+      chunksRef.current = [];
+      pending.push({
+        meetingId: meetingIdRef.current,
+        file: new File([blob], name, { type: blob.type }),
+        durationSec,
+        requestId,
+      });
+      await flushPending();
     };
 
     const sync = async () => {
@@ -241,7 +288,7 @@ export function useSpeakingTurnRecorder({
     };
 
     void sync();
-  }, [desiredTurn]);
+  }, [desiredTurn, flushPending]);
 
   // Đồng hồ trên dải "đang ghi"
   useEffect(() => {
@@ -266,5 +313,8 @@ export function useSpeakingTurnRecorder({
     [],
   );
 
-  return { phase, message, seconds };
+  /** Có bản ghi đang giữ lại thì cho bấm gửi lại. */
+  const retry = phase === "error" && pending.length > 0 ? () => void flushPending() : null;
+
+  return { phase, message, seconds, retry };
 }

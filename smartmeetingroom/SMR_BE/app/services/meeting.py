@@ -540,10 +540,14 @@ def end_meeting(meeting_id, current_user_id):
     try:
         meeting.trang_thai = TrangThaiCuocHop.DA_KET_THUC
         db.session.commit()
-        return meeting
     except Exception as e:
         db.session.rollback()
         raise Exception(f"Đã xảy ra lỗi khi kết thúc cuộc họp: {str(e)}")
+
+    from app.services.aiMeeting import prepare_minutes  # import muộn: aiMeeting → meeting
+
+    prepare_minutes(meeting)
+    return meeting
 
 
 def cancel_meeting(meeting_id, current_user_id):

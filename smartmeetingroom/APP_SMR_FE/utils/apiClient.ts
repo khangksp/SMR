@@ -129,6 +129,8 @@ export async function refreshAccessToken(): Promise<string | null> {
 interface RequestOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined | null>;
   skipAuth?: boolean;
+  /** Thời gian chờ tối đa (ms). Mặc định 15 giây; gửi tệp 3 phút, vì bản ghi âm dài trên mạng yếu gửi lâu hơn 15 giây. */
+  timeoutMs?: number;
   /** Nội bộ: request này là lần gọi lại sau khi refresh token — không refresh thêm lần nữa. */
   _retried?: boolean;
 }
@@ -140,7 +142,7 @@ export async function apiFetch<T>(
   endpoint: string,
   options: RequestOptions = {}
 ): Promise<T> {
-  const { params, skipAuth = false, headers = {}, _retried = false, ...customOptions } = options;
+  const { params, skipAuth = false, headers = {}, _retried = false, timeoutMs, ...customOptions } = options;
 
   // 1. Dựng URL kèm query params nếu có
   let fullUrl = `${API_BASE_URL}${endpoint.startsWith('/') ? endpoint : `/${endpoint}`}`;
@@ -181,9 +183,10 @@ export async function apiFetch<T>(
   const startTime = Date.now();
   console.log(`📡 [API ->] ${method} ${fullUrl}`);
 
-  // Thiết lập timeout 15 giây để tránh app bị treo xoay vô tận nếu server không phản hồi
+  // Có thời gian chờ để app không xoay vô tận khi server không phản hồi
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  const waitMs = timeoutMs ?? (customOptions.body instanceof FormData ? 180_000 : 15_000);
+  const timeoutId = setTimeout(() => controller.abort(), waitMs);
 
   try {
     const response = await fetch(fullUrl, {
@@ -248,14 +251,16 @@ export async function apiFetch<T>(
     clearTimeout(timeoutId);
     const duration = Date.now() - startTime;
     if (error.name === 'AbortError') {
-      console.error(`⏱️ [API Timeout] Request ${method} ${fullUrl} đã bị ngắt sau 15 giây (Không nhận được phản hồi từ Server SMR).`);
+      console.error(`⏱️ [API Timeout] Request ${method} ${fullUrl} đã bị ngắt sau ${waitMs / 1000} giây (Không nhận được phản hồi từ Server SMR).`);
       throw new ApiError(
-        'Hết thời gian chờ phản hồi từ máy chủ (Timeout 15s). Vui lòng kiểm tra kết nối mạng hoặc server backend.',
+        'Máy chủ phản hồi quá lâu. Vui lòng kiểm tra kết nối mạng rồi thử lại.',
         0,
         'NETWORK_ERROR'
       );
     }
     console.error(`❌ [API Failed] ${method} ${fullUrl} (${duration}ms) -> Lỗi:`, error.message);
+    // fetch báo mất mạng bằng TypeError tiếng Anh ("Network request failed")
+    if (error instanceof TypeError) throw new ApiError('Không kết nối được máy chủ. Vui lòng kiểm tra mạng.', 0, 'NETWORK_ERROR');
     throw error;
   }
 }

@@ -392,7 +392,7 @@ export function MeetingStage({
     >
       {/* PHÒNG HỌP 3D: liếc một cái là biết ai có mặt, ai đang phát biểu; có người chia sẻ màn hình thì chiếu ngay
           lên TV trong phòng. Chế độ gọn: không thanh công cụ, không chú giải; vẫn kéo chuột xoay được. */}
-      <div style={{ position: "absolute", inset: 0, isolation: "isolate" }}>
+      <div className="stage-3d">
         <Room3DBoundary dark>
           <Suspense
             fallback={

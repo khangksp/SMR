@@ -1,8 +1,8 @@
 import { request } from "@/api/client";
 import type { AiMeetingStatus, AiMinutesDraftResult, BctmTasks, MeetingRecording } from "@/types";
 
-/** Gọi STT/chatbot có thể mất tới ~1 phút (Gemini sinh biên bản, chatbot kéo file) → timeout riêng. */
-const SLOW_TIMEOUT = 180_000;
+/** AI Meeting sửa câu chữ và soạn biên bản: cuộc họp dài mất vài phút → chờ bằng cổng vào (gateway/smr/locations.conf). */
+const SLOW_TIMEOUT = 600_000;
 
 export const aiMeetingService = {
   status(meetingId: number) {

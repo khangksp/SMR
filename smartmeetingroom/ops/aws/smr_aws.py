@@ -1,10 +1,10 @@
-"""Quản lý bản chạy trên AWS (vùng Sydney). Cần: aws CLI, terraform, hồ sơ khoá AWS tên "smr" (aws configure --profile smr).
+"""Quản lý bản chạy trên AWS (vùng Sydney): một máy EC2 + CSDL RDS + kho tệp S3.
+Cần: aws CLI, terraform, ssh, hồ sơ khoá AWS tên "smr" (aws configure --profile smr).
 
-    python smr_aws.py khoi-tao     tạo kho trạng thái + chuẩn bị terraform (chạy một lần trên mỗi máy)
-    python smr_aws.py dong-goi     đóng gói mã nguồn hiện tại thành ảnh, đẩy lên ECR (máy EC2 tạm, tự xoá khi xong)
-    python smr_aws.py trien-khai   tạo / cập nhật hạ tầng và chạy ảnh mới nhất
-    python smr_aws.py trang-thai   địa chỉ web, dịch vụ nào đang chạy, tín dụng còn lại
-    python smr_aws.py tat          tạm dừng máy chủ + CSDL cho đỡ tốn (dữ liệu giữ nguyên)
+    python smr_aws.py khoi-tao     tạo kho trạng thái, khoá ssh, chuẩn bị terraform (chạy một lần trên mỗi máy)
+    python smr_aws.py trien-khai   tạo / cập nhật hạ tầng, đưa mã nguồn hiện tại lên máy chủ rồi chạy
+    python smr_aws.py trang-thai   địa chỉ web, lệnh ssh, máy nào đang chạy, tín dụng còn lại
+    python smr_aws.py tat          tạm dừng máy chủ + CSDL cho đỡ tốn (dữ liệu, địa chỉ web giữ nguyên)
     python smr_aws.py bat          chạy lại
     python smr_aws.py xoa          XOÁ TOÀN BỘ, kể cả dữ liệu trong RDS và S3
 """
@@ -12,7 +12,6 @@
 import json
 import os
 import pathlib
-import shlex
 import subprocess
 import sys
 import time
@@ -22,8 +21,9 @@ import zipfile
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 REGION = "ap-southeast-2"
-BUILD_TYPE = "m7i-flex.large"
-CHUA_CO = "chua-co"  # trùng giá trị mặc định của image_tag trong main.tf
+CHUA_CO = "chua-co"
+KHOA_SSH = "~/.ssh/smr_ec2"  # để ssh tự mở dấu ~: tên tài khoản Windows có dấu nháy thì đường dẫn đầy đủ làm ssh của Git hiểu sai
+SSH_KEY = pathlib.Path(KHOA_SSH).expanduser()
 ENV = {**os.environ, "AWS_PROFILE": os.environ.get("AWS_PROFILE", "smr"), "AWS_REGION": REGION, "AWS_PAGER": ""}
 
 
@@ -69,6 +69,15 @@ def set_var(name, value):
     (HERE / f"{name}.auto.tfvars").write_text(f"{name} = {json.dumps(value, ensure_ascii=False)}\n", encoding="utf-8")
 
 
+def ssh(ip, lenh, check=True):
+    """Chạy một lệnh trên máy chủ, in thẳng ra màn hình. Trả về True nếu chạy được."""
+    r = subprocess.run(["ssh", "-i", KHOA_SSH, "-o", "StrictHostKeyChecking=accept-new", "-o", "ConnectTimeout=10",
+                        "-o", "ServerAliveInterval=30", f"ubuntu@{ip}", lenh])
+    if r.returncode and check:
+        raise SystemExit(f"Lệnh trên máy chủ hỏng (mã {r.returncode}): {lenh}")
+    return r.returncode == 0
+
+
 def khoi_tao():
     b = bucket()
     if aws("s3api", "head-bucket", "--bucket", b, check=False) is None:
@@ -81,110 +90,101 @@ def khoi_tao():
     if be:
         set_var("google_client_id", root.get("VITE_GOOGLE_CLIENT_ID") or be.get("GOOGLE_CLIENT_ID", ""))
         set_var("room_admin_emails", be.get("ROOM_ADMIN_EMAILS", ""))
+    if not SSH_KEY.exists():
+        SSH_KEY.parent.mkdir(exist_ok=True)
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "smr", "-f", str(SSH_KEY)], check=True)
+    set_var("ssh_public_key", SSH_KEY.with_suffix(".pub").read_text().strip())
 
 
-USER_DATA = """#!/bin/bash
-exec > /var/log/smr.log 2>&1
-set -x
-export HOME=/root
-finish() {{ aws s3 cp /var/log/smr.log {s3}/log.txt; echo "$1" | aws s3 cp - {s3}/ket-qua.txt; shutdown -h now; }}
-trap 'finish loi; exit 1' ERR
-shutdown -h +60
-dnf install -y -q docker unzip
-systemctl start docker
-docker buildx version || {{ mkdir -p /root/.docker/cli-plugins
-  curl -fsSL https://github.com/docker/buildx/releases/download/v0.19.3/buildx-v0.19.3.linux-amd64 -o /root/.docker/cli-plugins/docker-buildx
-  chmod +x /root/.docker/cli-plugins/docker-buildx; }}
-mkdir /src && cd /src
-aws s3 cp {s3}/src.zip . && unzip -q src.zip
-set +x; . ./_build.env; set -x
-export DOCKER_BUILDKIT=1
-aws ecr get-login-password --region {region} | docker login -u AWS --password-stdin {ecr}
-docker build -q -t {ecr}/smr-api:{tag} SMR_BE
-set +x
-docker build -q -t smr-fe --build-arg VITE_GOOGLE_CLIENT_ID="$VITE_GOOGLE_CLIENT_ID" --build-arg VITE_ICE_SERVERS="$VITE_ICE_SERVERS" SMR_FE
-set -x
-docker build -q -t {ecr}/smr-web:{tag} -f ops/aws/web.Dockerfile .
-docker push -q {ecr}/smr-api:{tag}
-docker push -q {ecr}/smr-web:{tag}
-docker images
-finish xong
-"""
+def tep_env(out):
+    """Hai tệp cấu hình của máy chủ. Khoá bí mật lấy từ SSM, mã Google và máy chủ TURN lấy từ .env của máy đang chạy lệnh."""
+    bi_mat = {p["Name"].split("/")[-1]: p["Value"] for p in aws(
+        "ssm", "get-parameters", "--with-decryption", "--names", "/smr/SECRET_KEY", "/smr/JWT_SECRET_KEY", "/smr/DB_PASSWORD")["Parameters"]}
+    web = ["https://" + t for t in out["may_chu"]["ten_mien"]]
+    may_nay = dotenv(ROOT / ".env")
+    compose = {
+        "COMPOSE_FILE": "docker-compose.yml:docker-compose.aws.yml",
+        "TEN_MIEN": ", ".join(out["may_chu"]["ten_mien"]),
+        "WEB_BASE_URL": web[0],
+        "DB_HOST": out["db_host"],
+        "DB_NAME": "smr_db",
+        "DB_PASSWORD": bi_mat["DB_PASSWORD"],
+        "VITE_GOOGLE_CLIENT_ID": out["google_client_id"],
+        "VITE_ICE_SERVERS": may_nay.get("VITE_ICE_SERVERS", ""),
+    }
+    be = {
+        "SECRET_KEY": bi_mat["SECRET_KEY"],
+        "JWT_SECRET_KEY": bi_mat["JWT_SECRET_KEY"],
+        "GOOGLE_CLIENT_ID": out["google_client_id"],
+        "ROOM_ADMIN_EMAILS": out["room_admin_emails"],
+        "CORS_ORIGINS": ",".join(web),
+        "S3_BUCKET": out["kho_tep"],
+        "S3_REGION": REGION,
+        # Mã cuộc họp gửi sang phần AI Meeting, khác bản chạy trên máy để hai bên không lẫn biên bản.
+        "AI_MEETING_ID_PREFIX": "SMR-AWS-",
+        # Gửi thư, thông báo đẩy và camera ISRC để TẮT; chỉ khai khi người phụ trách đồng ý.
+    }
+    return {ten: "".join(f"{k}='{v}'\n" for k, v in d.items()) for ten, d in ((".env", compose), ("SMR_BE/.env", be))}
 
 
-def dong_goi():
-    acc, out = account(), outputs()
-    tag = time.strftime("%Y%m%d-%H%M%S")
-    s3 = f"s3://smr-terraform-{acc}/dong-goi/{tag}"
-    # Chỉ lấy tệp git đang theo dõi + tệp mới chưa bị .gitignore → .env, secrets/, uploads/ không bao giờ lọt vào.
-    files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "SMR_BE", "SMR_FE", "gateway", "ops/aws"],
-                           cwd=ROOT, capture_output=True, encoding="utf-8", check=True).stdout.split("\0")
-    src = HERE / "src.zip"
-    root_env = dotenv(ROOT / ".env")
-    with zipfile.ZipFile(src, "w", zipfile.ZIP_DEFLATED) as z:
+def dong_goi(dich, out):
+    # Chỉ lấy tệp git đang theo dõi + tệp mới chưa bị .gitignore → .env, secrets/, uploads/ của máy này không bao giờ lọt vào.
+    files = subprocess.run(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "SMR_BE", "SMR_FE", "gateway", "ops",
+                            "docker-compose.yml", "docker-compose.aws.yml"], cwd=ROOT, capture_output=True, encoding="utf-8", check=True).stdout.split("\0")
+    with zipfile.ZipFile(dich, "w", zipfile.ZIP_DEFLATED) as z:
         for f in filter(None, files):
             if (ROOT / f).is_file():
                 z.write(ROOT / f, f)
-        z.writestr("_build.env", "".join(f"{k}={shlex.quote(root_env.get(k, ''))}\n" for k in ("VITE_GOOGLE_CLIENT_ID", "VITE_ICE_SERVERS")))
-    print(f"Gói mã nguồn {src.stat().st_size / 1e6:.1f} MB → đang tải lên…", flush=True)
-    subprocess.run(["aws", "s3", "cp", str(src), f"{s3}/src.zip", "--only-show-errors", "--region", REGION], env=ENV, check=True)
-    src.unlink()
-    ami = aws("ssm", "get-parameter", "--name", "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64")["Parameter"]["Value"]
-    ud = HERE / "user-data.zip"  # đuôi .zip để .gitignore bỏ qua; xoá ngay sau khi dùng
-    ud.write_text(USER_DATA.format(s3=s3, region=REGION, ecr=f"{acc}.dkr.ecr.{REGION}.amazonaws.com", tag=tag), encoding="utf-8", newline="\n")
+        for ten, noi_dung in tep_env(out).items():
+            z.writestr(ten, noi_dung)  # tạo bằng writestr thì giải nén ra chỉ chủ máy đọc được (600)
+
+
+def trien_khai():
+    tf("apply", "-input=false", "-auto-approve")
+    out = outputs()
+    ip = out["may_chu"]["ip"]
+    bat_db()
+    bat_may(out)
+    print("Đợi máy chủ sẵn sàng…", flush=True)
+    ssh(ip, "cloud-init status --wait >/dev/null; docker compose version")
+    goi = HERE / "ma-nguon.zip"
     try:
-        inst = aws("ec2", "run-instances", "--image-id", ami, "--instance-type", BUILD_TYPE, "--subnet-id", out["builder_subnet"],
-                   "--security-group-ids", out["builder_sg"], "--iam-instance-profile", "Name=smr-builder",
-                   "--instance-initiated-shutdown-behavior", "terminate", "--user-data", f"file://{ud.as_posix()}",
-                   "--metadata-options", "HttpTokens=required",
-                   "--block-device-mappings", '[{"DeviceName":"/dev/xvda","Ebs":{"VolumeSize":30,"VolumeType":"gp3","DeleteOnTermination":true}}]',
-                   "--tag-specifications", "ResourceType=instance,Tags=[{Key=Name,Value=smr-dong-goi},{Key=Project,Value=smr}]")["Instances"][0]["InstanceId"]
+        dong_goi(goi, out)
+        print(f"Đưa mã nguồn lên ({goi.stat().st_size / 1e6:.1f} MB)…", flush=True)
+        # đứng ở HERE rồi đưa tên tệp: có scp hiểu "D:\\..." là máy tên D
+        subprocess.run(["scp", "-q", "-i", KHOA_SSH, goi.name, f"ubuntu@{ip}:"], cwd=HERE, check=True)
     finally:
-        ud.unlink()
-    print(f"Máy đóng gói {inst} đang chạy (khoảng 5–10 phút)…", flush=True)
-    for _ in range(120):
-        time.sleep(15)
-        r = subprocess.run(["aws", "s3", "cp", f"{s3}/ket-qua.txt", "-", "--region", REGION], env=ENV, capture_output=True, encoding="utf-8")
-        if r.returncode == 0:
-            break
-    else:
-        raise SystemExit("Quá 30 phút chưa xong, xem máy " + inst)
-    log = subprocess.run(["aws", "s3", "cp", f"{s3}/log.txt", "-", "--region", REGION], env=ENV, capture_output=True, encoding="utf-8").stdout
-    subprocess.run(["aws", "s3", "rm", f"{s3}/src.zip", "--only-show-errors", "--region", REGION], env=ENV)
-    if r.stdout.strip() != "xong":
-        raise SystemExit("Đóng gói lỗi:\n" + log[-4000:])
-    print("Xong, nhãn ảnh", tag)
+        goi.unlink(missing_ok=True)
+    print("Đóng gói và chạy (lần đầu khoảng 10 phút)…", flush=True)
+    ssh(ip, "unzip -qo ma-nguon.zip -d smr && rm ma-nguon.zip && cd smr && docker compose build -q"
+            " && docker compose up -d --remove-orphans && docker image prune -f >/dev/null")
+    cho_web(out)
 
 
-def ban_moi_nhat():
-    """Nhãn ảnh mới nhất trên ECR, hỏi thẳng AWS nên máy nào chạy cũng như nhau. smr-web được đẩy sau cùng, có nó là đủ cả hai."""
-    if not any(r["repositoryName"] == "smr-web" for r in aws("ecr", "describe-repositories")["repositories"]):
-        return CHUA_CO
-    ids = aws("ecr", "list-images", "--repository-name", "smr-web", "--filter", "tagStatus=TAGGED")["imageIds"]
-    return max((i["imageTag"] for i in ids), default=CHUA_CO)  # nhãn là ngày giờ đóng gói nên lớn nhất = mới nhất
+def cho_web(out):
+    web = "https://" + out["may_chu"]["ten_mien"][0]
+    for _ in range(60):
+        try:
+            with urllib.request.urlopen(web + "/api/v1/health", timeout=10) as r:
+                if r.status == 200:
+                    return print("Đã chạy:", web)
+        except OSError:
+            pass
+        time.sleep(5)
+    raise SystemExit("Quá 5 phút web chưa trả lời. Vào máy xem: " + lenh_ssh(out) + " rồi gõ: cd smr && docker compose logs")
 
 
-def trien_khai(chay=None):
-    if chay is None:  # đang tạm dừng thì vẫn để tạm dừng
-        chay = db_status() not in ("stopping", "stopped")
-    tag = ban_moi_nhat()
-    tf("apply", "-input=false", "-auto-approve", f"-var=image_tag={tag}", f"-var=chay={json.dumps(chay)}")
-    if tag != CHUA_CO:
-        cho_lau(outputs()["vpc"])
+def lenh_ssh(out):
+    return f"ssh -i {KHOA_SSH} ubuntu@{out['may_chu']['ip']}"
 
 
-def cho_lau(vpc):
-    """Load Balancer mặc định cắt kết nối sau 60 giây không có dữ liệu, mà AI soạn biên bản mất 1–2 phút → cho chờ bằng nginx."""
-    for _ in range(30):
-        lbs = [b for b in aws("elbv2", "describe-load-balancers")["LoadBalancers"] if b["VpcId"] == vpc and b["State"]["Code"] == "active"]
-        if lbs:
-            break
-        time.sleep(10)
-    else:
-        raise SystemExit("Đã triển khai nhưng 5 phút chưa thấy Load Balancer. Chạy lại trien-khai để đặt thời gian chờ 300 giây.")
-    for b in lbs:
-        aws("elbv2", "modify-load-balancer-attributes", "--load-balancer-arn", b["LoadBalancerArn"],
-            "--attributes", "Key=idle_timeout.timeout_seconds,Value=300")
+def bat_may(out):
+    aws("ec2", "start-instances", "--instance-ids", out["may_chu"]["id"])  # đang chạy sẵn thì AWS bỏ qua
+    for _ in range(60):
+        if ssh(out["may_chu"]["ip"], "true", check=False):
+            return
+        time.sleep(5)
+    raise SystemExit("Quá 5 phút chưa ssh vào máy chủ được.")
 
 
 def db_status():
@@ -212,38 +212,28 @@ def bat_db():
 
 
 def tat():
-    trien_khai(False)
-    aws("ecs", "update-service", "--cluster", "smr", "--service", "smr-web", "--desired-count", "0")
+    aws("ec2", "stop-instances", "--instance-ids", outputs()["may_chu"]["id"])
     if db_status() == "available":
         aws("rds", "stop-db-instance", "--db-instance-identifier", "smr-db")
     print("Đã tạm dừng. Lưu ý: AWS tự bật lại RDS sau 7 ngày.")
 
 
 def bat():
-    if CHUA_CO in (db_status(), ban_moi_nhat()):
-        raise SystemExit("Trên AWS chưa có CSDL hoặc chưa có bản đóng gói. Chạy khoi-tao, trien-khai, dong-goi trước (xem README.md).")
+    if db_status() == CHUA_CO:
+        raise SystemExit("Trên AWS chưa có gì. Chạy khoi-tao rồi trien-khai trước (xem README.md).")
+    out = outputs()
     bat_db()
-    trien_khai(True)
-    aws("ecs", "update-service", "--cluster", "smr", "--service", "smr-web", "--desired-count", "1")
-    web = outputs()["dia_chi_web"]
-    print("Đang chờ web lên (2–5 phút)…", flush=True)
-    for _ in range(60):
-        try:
-            with urllib.request.urlopen(web + "/api/v1/health", timeout=10) as r:
-                if r.status == 200:
-                    return print("Đã chạy:", web)
-        except OSError:
-            pass
-        time.sleep(10)
-    raise SystemExit("Quá 10 phút web chưa trả lời, xem nhật ký /smr/api và /smr/web trong CloudWatch Logs.")
+    bat_may(out)  # Docker tự chạy lại các dịch vụ khi máy bật
+    cho_web(out)
 
 
 def trang_thai():
     out = outputs()
-    print("Web :", out["dia_chi_web"])
+    print("Web :", " hoặc ".join("https://" + t for t in out["may_chu"]["ten_mien"]))
+    print("Vào :", lenh_ssh(out), "(mã nguồn ở thư mục smr)")
+    may = aws("ec2", "describe-instances", "--instance-ids", out["may_chu"]["id"])["Reservations"][0]["Instances"][0]
+    print("EC2 :", may["State"]["Name"], may["InstanceType"])
     print("RDS :", db_status())
-    for s in aws("ecs", "describe-services", "--cluster", "smr", "--services", "smr-web", "smr-api")["services"]:
-        print(f"{s['serviceName']:8}: chạy {s['runningCount']}/{s['desiredCount']}")
     plan = aws("freetier", "get-account-plan-state", region="us-east-1", check=False)
     if plan:
         print("Tín dụng còn:", plan.get("accountPlanRemainingCredits", {}).get("amount"), "USD, hạn", plan.get("accountPlanExpirationDate"))
@@ -265,11 +255,11 @@ def xoa():
     if db_status() != CHUA_CO:  # CSDL có khoá chống xoá; đang tạm dừng thì phải bật lên mới gỡ khoá được
         bat_db()
         aws("rds", "modify-db-instance", "--db-instance-identifier", "smr-db", "--no-deletion-protection", "--apply-immediately")
-    tf("destroy", "-input=false", "-auto-approve", "-var=google_client_id=", "-var=room_admin_emails=")
+    tf("destroy", "-input=false", "-auto-approve", "-var=google_client_id=", "-var=room_admin_emails=", "-var=ssh_public_key=")
     print(f"Đã xoá. Còn kho trạng thái {bucket()}, xoá tay trên trang AWS nếu không dùng nữa.")
 
 
-CMDS = {"khoi-tao": khoi_tao, "dong-goi": dong_goi, "trien-khai": trien_khai, "trang-thai": trang_thai, "tat": tat, "bat": bat, "xoa": xoa}
+CMDS = {"khoi-tao": khoi_tao, "trien-khai": trien_khai, "trang-thai": trang_thai, "tat": tat, "bat": bat, "xoa": xoa}
 if __name__ == "__main__":
     if len(sys.argv) != 2 or sys.argv[1] not in CMDS:
         raise SystemExit(__doc__)

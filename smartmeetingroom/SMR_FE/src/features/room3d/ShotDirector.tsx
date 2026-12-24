@@ -117,6 +117,29 @@ function groupShot(group: Person[]): Shot {
   return { key: `g${ids.join(",")}`, kind: "group", ids, pos, target };
 }
 
+/** Màn TV đứng giữa phòng (ISRC) có chắn giữa máy và người được quay không — máy lọt ra sau TV thì khung hình đen kịt. */
+function behindTv(shot: Shot, tv: TvScreenSpec): boolean {
+  const [cx, , cz] = tv.center;
+  const [sin, cos] = [Math.sin(tv.rotationY), Math.cos(tv.rotationY)];
+  const depth = (p: THREE.Vector3) => (p.x - cx) * sin + (p.z - cz) * cos; // cách mặt TV bao xa, dấu = phía nào
+  const along = (p: THREE.Vector3) => (p.x - cx) * cos - (p.z - cz) * sin; // lệch sang bên so với giữa TV
+  const [a, b] = [depth(shot.target), depth(shot.pos)];
+  if (a * b > 0 && Math.abs(b) > 0.3) return false;
+  const k = a * b > 0 ? 1 : a / (a - b);
+  return Math.abs(along(shot.target) + (along(shot.pos) - along(shot.target)) * k) < tv.width / 2 + 0.3;
+}
+
+/** Bị TV chắn thì xoay máy vòng quanh người được quay tới góc gần nhất còn thấy. */
+function clearOfTv(shot: Shot, tv: TvScreenSpec | null | undefined): Shot {
+  if (!tv) return shot;
+  for (const deg of [0, 40, -40, 80, -80, 120, -120, 180]) {
+    const off = shot.pos.clone().sub(shot.target).applyAxisAngle(new THREE.Vector3(0, 1, 0), THREE.MathUtils.degToRad(deg));
+    const turned = { ...shot, pos: shot.target.clone().add(off) };
+    if (!behindTv(turned, tv)) return turned;
+  }
+  return shot;
+}
+
 /** Thẳng trước TV, vừa đủ xa để màn hình chiếm gần hết khung hình (tính theo góc nhìn + tỉ lệ khung hiện tại). */
 function screenShot(tv: TvScreenSpec, camera: THREE.Camera): Shot {
   const cam = camera as THREE.PerspectiveCamera;
@@ -137,6 +160,7 @@ export function ShotDirector({
   items,
   viewKey,
   screen = null,
+  tv = null,
   onShot,
 }: {
   /** Tắt (người dùng tắt "Tự lia camera", góc nhìn khoá, đang xem camera thật…) → đang quay thì lùi về góc cũ. */
@@ -146,6 +170,8 @@ export function ShotDirector({
   viewKey: string;
   /** Đang có người chia sẻ màn hình → TV cần quay vào. */
   screen?: TvScreenSpec | null;
+  /** Màn TV của phòng: vật chắn duy nhất đủ lớn để che kín khung hình. */
+  tv?: TvScreenSpec | null;
   /** Báo những người đang được quay cận (null = góc thường) — Room3DView ẩn tên người khác cho khung hình gọn. */
   onShot?: (ids: number[] | null) => void;
 }) {
@@ -153,9 +179,9 @@ export function ShotDirector({
   const controls = useThree((s) => s.controls) as { target: THREE.Vector3; domElement?: HTMLElement | null } | null;
 
   // Dữ liệu cuộc họp đổi qua props; vòng useFrame đọc qua ref để khỏi đăng ký lại mỗi lần.
-  const data = useRef({ enabled, items, screen, onShot });
+  const data = useRef({ enabled, items, screen, tv, onShot });
   useLayoutEffect(() => {
-    data.current = { enabled, items, screen, onShot };
+    data.current = { enabled, items, screen, tv, onShot };
   });
   const reported = useRef<string>("");
   const report = (shot: Shot | null) => {
@@ -225,7 +251,7 @@ export function ShotDirector({
 
   useFrame((_, dt) => {
     const s = st.current;
-    const { enabled: on, items: seats, screen: tv } = data.current;
+    const { enabled: on, items: seats, screen, tv } = data.current;
     if (!controls) return;
     const now = performance.now();
 
@@ -255,13 +281,13 @@ export function ShotDirector({
     // ---- chọn cảnh mong muốn
     let want: Shot | null = null;
     const focus = on ? (vad.length ? vad : [...candidates]) : [];
-    if (on && tv) {
-      want = screenShot(tv, camera); // cả phòng đang xem màn hình: máy ở yên đó, ai nói cũng không lia đi
+    if (on && screen) {
+      want = screenShot(screen, camera); // cả phòng đang xem màn hình: máy ở yên đó, ai nói cũng không lia đi
     } else if (focus.length) {
       const latest = focus.reduce((a, b) => ((s.activeSince.get(b) ?? 0) > (s.activeSince.get(a) ?? 0) ? b : a));
       const lp = byId.get(latest)!;
       const near = focus.map((u) => byId.get(u)!).filter((p) => Math.hypot(p.x - lp.x, p.z - lp.z) <= GROUP_RADIUS);
-      want = near.length >= 2 ? groupShot(near) : singleShot(lp, people);
+      want = clearOfTv(near.length >= 2 ? groupShot(near) : singleShot(lp, people), tv);
     }
     const wantKey = want?.key ?? "home";
     const curKey = s.mode === "shot" ? s.shot!.key : "home";
