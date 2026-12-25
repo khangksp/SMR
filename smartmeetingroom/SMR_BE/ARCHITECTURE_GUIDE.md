@@ -62,7 +62,7 @@ run.py
   └─ from app import create_app
   └─ app = create_app()                       # app/__init__.py
         ├─ đọc Config (config.py, từ .env)
-        ├─ set app.config[...] (DB URI, JWT, MAIL, REDIS, GEMINI_KEY...)
+        ├─ set app.config[...] (DB URI, JWT, MAIL, REDIS...)
         ├─ db.init_app(app)                    # app/models/__init__.py
         ├─ mail.init_app(app)
         ├─ setup_jwt(app)                       # app/helpers/JWTHelper.py
@@ -190,7 +190,6 @@ Quy ước cố định:
   `routes/`. Ví dụ thực tế trong dự án:
   - `services/donViXemTheoCapBac.py` gọi `services/bctm_odp.py`
   - `services/FactNhatKiCongViec.py` gọi `services/donViXemTheoCapBac.py`
-  - `services/ai.py` gọi thẳng `app.models` để lấy dữ liệu trước khi build prompt cho Gemini
 
 ## 6. Tầng Route (`app/routes/`)
 
