@@ -73,5 +73,7 @@ watch_dynamic() {
     done
 }
 
+# Nhật ký theo tháng do tiến trình nginx tự tạo; trên Linux thư mục gắn vào thuộc root nên phải trao quyền.
+chown nginx /var/log/nginx/smr 2>/dev/null || true
 watch_dynamic &
 exec nginx -g 'daemon off;'

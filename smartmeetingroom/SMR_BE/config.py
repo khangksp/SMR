@@ -167,6 +167,9 @@ class Config:
         "CORS_ORIGINS",
         os.getenv("WEB_BASE_URL", "*") if os.getenv("ENVIRONMENT") == "production" and os.getenv("WEB_BASE_URL") else "*",
     )
+    # Nhiều địa chỉ cách nhau dấu phẩy phải tách ra: Socket.IO coi cả chuỗi là một địa chỉ rồi từ chối kết nối.
+    if CORS_ORIGINS != "*":
+        CORS_ORIGINS = [o.strip() for o in CORS_ORIGINS.split(",") if o.strip()]
 
     # ---------------- Tự phát hiện tấn công + chặn IP (services/security.py) ----------------
     # Ngưỡng đặt theo lưu lượng thật của site và GIỮ KÍN (chỉ nằm trong .env, không trả ra API).

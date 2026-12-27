@@ -110,7 +110,8 @@ def test_socket_disconnect_removes_from_roster(app, client):
     chair_socket.disconnect()
 
 
-def test_socket_webrtc_signal_relayed_to_room(app, client):
+def test_webrtc_signal_goes_to_one_device_not_to_every_device_of_that_person(app, client):
+    """Chủ trì mở cả web lẫn app: mỗi thiết bị là một đầu nối riêng, đóng một nơi không cắt nơi kia."""
     secretary, secretary_token = _make_user_and_token("thuky_webrtc@example.com")
     chair, chair_token = _make_user_and_token("chutri_webrtc@example.com")
 
@@ -124,37 +125,40 @@ def test_socket_webrtc_signal_relayed_to_room(app, client):
         headers={"Authorization": f"Bearer {secretary_token}"},
     )
     meeting_id = resp.get_json()["data"]["id"]
+    join = {"meeting_id": meeting_id, "media": True}
 
-    secretary_socket = socketio.test_client(app, auth={"token": secretary_token})
-    chair_socket = socketio.test_client(app, auth={"token": chair_token})
+    web = socketio.test_client(app, auth={"token": chair_token})
+    phone = socketio.test_client(app, auth={"token": chair_token})
+    listener = socketio.test_client(app, auth={"token": chair_token})  # chỉ nghe tin, không nối tiếng/hình
+    sender = socketio.test_client(app, auth={"token": secretary_token})
+    assert web.emit("join_meeting", join, callback=True)["media_peers"] == []
+    web_sid = phone.emit("join_meeting", join, callback=True)["media_peers"][0]["sid"]
+    listener.emit("join_meeting", {"meeting_id": meeting_id}, callback=True)
+    peers = sender.emit("join_meeting", join, callback=True)["media_peers"]
+    assert [p["user_id"] for p in peers] == [chair["id"]] * 2
+    phone_sid = next(p["sid"] for p in peers if p["sid"] != web_sid)
+    for c in (web, phone, listener, sender):
+        c.get_received()
 
-    assert secretary_socket.emit("join_meeting", {"meeting_id": meeting_id}, callback=True)["status"] == "ok"
-    assert chair_socket.emit("join_meeting", {"meeting_id": meeting_id}, callback=True)["status"] == "ok"
-    secretary_socket.get_received()
-    chair_socket.get_received()
+    def signals(c):
+        return [m["args"][0] for m in c.get_received() if m["name"] == "webrtc_signal"]
 
-    ack = secretary_socket.emit(
-        "webrtc_signal",
-        {
-            "meeting_id": meeting_id,
-            "to_user_id": chair["id"],
-            "kind": "offer",
-            "payload": {"type": "offer", "sdp": "fake-sdp"},
-        },
-        callback=True,
-    )
-    assert ack["status"] == "ok"
+    offer = {"meeting_id": meeting_id, "to_sid": phone_sid, "kind": "offer", "payload": {"type": "offer", "sdp": "fake-sdp"}}
+    assert sender.emit("webrtc_signal", offer, callback=True)["status"] == "ok"
+    got = signals(phone)
+    assert len(got) == 1 and got[0]["from_user_id"] == secretary["id"] and got[0]["payload"]["sdp"] == "fake-sdp"
+    assert signals(web) == [] and signals(listener) == []
 
-    received = chair_socket.get_received()
-    signals = [msg["args"][0] for msg in received if msg["name"] == "webrtc_signal"]
-    assert len(signals) == 1
-    assert signals[0]["from_user_id"] == secretary["id"]
-    assert signals[0]["to_user_id"] == chair["id"]
-    assert signals[0]["kind"] == "offer"
-    assert signals[0]["payload"]["sdp"] == "fake-sdp"
+    listener.disconnect()
+    web.disconnect()
+    received = sender.get_received()
+    assert [m["args"][0]["sid"] for m in received if m["name"] == "webrtc_peer_left"] == [web_sid]
+    assert not [m for m in received if m["name"] == "participant_left"]  # vẫn còn trên điện thoại
+    assert sender.emit("webrtc_signal", offer, callback=True)["status"] == "ok"
+    assert sender.emit("webrtc_signal", {**offer, "to_sid": web_sid}, callback=True)["status"] == "error"
 
-    secretary_socket.disconnect()
-    chair_socket.disconnect()
+    phone.disconnect()
+    sender.disconnect()
 
 
 def test_socket_join_meeting_rejects_non_participant(app, client):

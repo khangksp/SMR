@@ -87,6 +87,7 @@ export function WalkingAttendee({
 }) {
   const control = useEntrance();
   const sceneRoot = useThree((s) => s.scene);
+  const gl = useThree((s) => s.gl);
   const root = useRef<THREE.Group>(null);
   const motion = useRef<AttendeeMotion>({ stand: 1, walk: 0, phase: 0 });
   const done = useRef(onDone);
@@ -106,7 +107,13 @@ export function WalkingAttendee({
   });
 
   // Rời cảnh giữa chừng (người đó bị bỏ gán ghế, đổi trang…) thì trả cửa lại cho người khác.
-  useEffect(() => () => control?.release(id), [control, id]);
+  useEffect(
+    () => () => {
+      control?.release(id);
+      control?.walkers.delete(id);
+    },
+    [control, id],
+  );
 
   /** Đổi toạ độ nội bộ của cửa (+Z = vào phòng) sang toạ độ phòng. */
   const doorPoint = (lx: number, lz: number): [number, number] => {
@@ -166,6 +173,8 @@ export function WalkingAttendee({
     if (!g) return;
     const dt = Math.min(rawDt, 0.05);
     const s = st.current;
+    // Đang mở tab khác (phòng 3D bị ẩn) thì đợi, quay lại mới bắt đầu đi — không thì về tới nơi người đã ngồi rồi
+    if (s.stage === "delay" && !gl.domElement.clientWidth) return;
     const m = motion.current;
     s.t += dt;
 
@@ -178,6 +187,7 @@ export function WalkingAttendee({
         g.rotation.y = from.rotationY;
       }
       g.visible = !!from;
+      if (!from) control?.walkers.set(id, doorPoint(0, 0));
       if (s.t < delay) return;
       plan();
       s.stage = from ? "rise" : "walk";
@@ -254,6 +264,8 @@ export function WalkingAttendee({
 
     g.position.set(s.x, 0, s.z);
     g.rotation.y = s.heading;
+    // còn ở ngoài hành lang thì máy quay cứ nhìn vào cửa
+    if (!from && s.stage !== "done" && s.seg > 0) control?.walkers.set(id, [s.x, s.z]);
   });
 
   return (

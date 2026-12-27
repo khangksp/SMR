@@ -50,7 +50,7 @@ def _reset_room_memory():
     from app.helpers import FloorBroadcast
     from app.sockets import meeting_room
 
-    for d in (meeting_room._online_participants, meeting_room._sid_meetings, meeting_room._sid_user, FloorBroadcast._announced):
+    for d in (meeting_room._online_participants, meeting_room._sid_meetings, meeting_room._sid_user, meeting_room._sid_media, FloorBroadcast._announced):
         d.clear()
     yield
 

@@ -276,7 +276,8 @@ export function MeetingStage({
   }, []);
 
   // Màn hình đang chia sẻ: chiếu lên TV trong phòng 3D, bấm TV (hoặc nút Xem lớn) thì phóng to xem cho rõ
-  const shareStream = !session ? null : isSharing ? localScreenStream : (remoteVideoStreams.get(session.user_id) ?? null);
+  // (mình chia sẻ từ máy khác thì máy này nhận hình như người dự)
+  const shareStream = !session ? null : ((isSharing && localScreenStream) || (remoteVideoStreams.get(session.user_id) ?? null));
   const sharerName = session ? (isSharing ? "Bạn" : nameOf(session.user_id)) : "";
   const tvShare = useMemo(
     () => (session ? { stream: shareStream, name: sharerName } : null),
@@ -621,6 +622,7 @@ export function MeetingStage({
             </div>
           )}
           <StageButton
+            inline={!canSpeak}
             active={!!myActiveRequest}
             icon={myTurn ? <CheckOutlined /> : <NotificationOutlined />}
             label={myTurn ? "Nói xong" : !myActiveRequest ? "Phát biểu" : approved ? "Rút lượt" : "Huỷ đăng ký"}
@@ -665,10 +667,25 @@ interface StageButtonProps {
   danger?: boolean;
   disabled?: boolean;
   loading?: boolean;
+  /** Biểu tượng và chữ nằm ngang trong một viên — đứng cạnh dòng báo khoá mic cho cùng chiều cao. */
+  inline?: boolean;
 }
 
-function StageButton({ icon, label, onClick, active, danger, disabled, loading }: StageButtonProps) {
+function StageButton({ icon, label, onClick, active, danger, disabled, loading, inline }: StageButtonProps) {
   const background = danger ? "#d9363e" : active ? "#1677ff" : "rgba(255,255,255,0.12)";
+  if (inline)
+    return (
+      <Button
+        shape="round"
+        loading={loading}
+        disabled={disabled}
+        onClick={onClick}
+        icon={icon}
+        style={{ height: 44, padding: "0 18px", background, borderColor: "transparent", color: "#fff", fontSize: 13 }}
+      >
+        {label}
+      </Button>
+    );
   return (
     <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 3, minWidth: 64 }}>
       {/* nhãn nằm dưới nút nên phải gắn tên cho chính nút (trình đọc màn hình, kiểm thử tự động) */}

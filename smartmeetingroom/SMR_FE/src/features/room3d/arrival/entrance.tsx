@@ -11,6 +11,8 @@ import type * as THREE from "three";
  */
 export class EntranceControl {
   private holders = new Set<string>();
+  /** Người đang đi từ cửa vào ghế và chỗ họ đang đứng [x, z] — máy quay (ShotDirector) nhìn theo. */
+  readonly walkers = new Map<string, [number, number]>();
   /** 0 = đóng kín, 1 = mở hết. */
   openness = 0;
 

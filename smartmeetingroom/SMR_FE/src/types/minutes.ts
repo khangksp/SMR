@@ -168,6 +168,8 @@ export interface MeetingTask {
   id: number;
   meeting_id: number;
   meeting_tieu_de: string | null;
+  /** Giờ họp thực tế (chưa có thì giờ dự kiến): phân biệt các cuộc họp trùng tên. */
+  meeting_bat_dau?: string | null;
   block_id: string;
   ten_cong_viec: string;
   noi_dung: string;

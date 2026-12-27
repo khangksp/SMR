@@ -1,3 +1,4 @@
+import { DESK_CLEAR, isrcExtraSpots, snapIsrcSeats, toPct, toWorld } from "./layout";
 import { seatClusters } from "./seatClusters";
 import {
   COLUMN,
@@ -32,8 +33,6 @@ const SCHEMATIC_TABLE = 1.05;
 const SCHEMATIC_SEAT_R = 1.55;
 const DESK_DEPTH = 0.72 * 2; // hai dãy WorkbenchCluster
 const BAR = 0.28; // bề dày vạch TV / cửa / màn hình trên sơ đồ — đủ dày để in chữ lên
-/** Trên sơ đồ, cụm bàn máy tính lùi khỏi tường TV thêm chừng này để không che vạch + chữ "TV". */
-const DESK_CLEAR = 0.32;
 
 const C = {
   floor: "#f8fafc",
@@ -49,8 +48,6 @@ const C = {
 };
 
 const { width: AW, length: AL, offsetX: OX, offsetZ: OZ } = LAYOUT_AREA;
-const toWorld = (s: SeatPos) => ({ x: (s.x / 100 - 0.5) * AW + OX, z: (s.y / 100 - 0.5) * AL + OZ });
-const toPct = (x: number, z: number) => ({ x: ((x - OX) / AW + 0.5) * 100, y: ((z - OZ) / AL + 0.5) * 100 });
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const angleGap = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
 
@@ -61,13 +58,15 @@ const angleGap = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), 
  */
 export function arrangeIsrcSeats<T extends SeatPos>(seats: T[]): T[] {
   const world = seats.map(toWorld);
-  const clusters = seatClusters(world);
-  const out = [...seats];
+  const extra = isrcExtraSpots(seats);
+  const clusters = seatClusters(world.filter((_, i) => !extra[i]));
+  const out = snapIsrcSeats(seats);
   const margin = SCHEMATIC_SEAT_R + 0.35;
   clusters.forEach((c) => {
     const idx = world
       .map((w, i) => ({ i, d: Math.hypot(w.x - c.cx, w.z - c.cz), a: Math.atan2(w.z - c.cz, w.x - c.cx) }))
       .filter((m) => {
+        if (extra[m.i]) return false;
         // ghế thuộc cụm này = cụm gần nhất
         const best = clusters.reduce((b, k) =>
           Math.hypot(world[m.i].x - k.cx, world[m.i].z - k.cz) < Math.hypot(world[m.i].x - b.cx, world[m.i].z - b.cz)
@@ -171,7 +170,8 @@ export function IsrcPlan2D({
   /** Lưới bám (%) ở chế độ thiết kế — vẽ trong lòng phòng, không tràn ra ngoài. */
   gridStep?: number;
 }) {
-  const tables = seatClusters(seats.map(toWorld));
+  const extra = isrcExtraSpots(seats);
+  const tables = seatClusters(seats.filter((_, i) => !extra[i]).map(toWorld));
 
   const server: Pt[] = [SERVER.back, SERVER.corner, SERVER.faceEnd, SERVER.end];
   const tvL = wallBar(WALL.tvLeft, BAR / 2);

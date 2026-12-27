@@ -12,7 +12,6 @@ import { useMeeting } from "@/hooks/useMeeting";
 import { useMeetingParticipants } from "@/hooks/useMeetingParticipants";
 import { useMyMeetingRoles } from "@/hooks/useMyMeetingRoles";
 import { useSeatingChart } from "@/hooks/useSeatingChart";
-import { useSocketEvent } from "@/hooks/useSocketEvent";
 import { seatingChartService } from "@/services/seatingChartService";
 import { createFixture, createSeat, getFixtures, getTableGeometry, type TableGeometry } from "@/utils/seatLayout";
 import {
@@ -94,10 +93,6 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["seating-chart", meetingId] });
 
-  // Ai đó vừa đặt/bỏ ghế (từ web hay app) → tải lại ngay để thấy ghế đã bị chiếm, tránh chọn trùng.
-  useSocketEvent<{ meeting_id: number }>("seating_chart_updated", (data) => {
-    if (data.meeting_id === meetingId) invalidate();
-  });
 
   const myAssignment = assignments.find((a) => a.user_id === user?.id);
 
@@ -180,17 +175,48 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
     });
   };
 
+  // Phòng có mặt bằng 3D: thêm / thả / xoá ghế xong thì đưa ghế về đúng chỗ phòng 3D đặt.
+  const snapToPlan = (list: Seat[]) => (plan?.snapSeats ? plan.snapSeats(list) : list);
+
   const handleAddSeat = () => {
-    const next = [...liveSeats, createSeat(`Ghế ${liveSeats.length + 1}`, liveSeats.length)];
+    const next = plan?.addSeat
+      ? plan.addSeat(liveSeats, crypto.randomUUID())
+      : [...liveSeats, createSeat(`Ghế ${liveSeats.length + 1}`, liveSeats.length)];
+    if (next.length === liveSeats.length) {
+      messageApi.warning(`Phòng đã đủ ${plan?.capacity} chỗ, không thêm được nữa.`);
+      return;
+    }
     persist(next, tableShape, liveTable);
   };
 
   const handleRemoveSeat = (seatId: string) => {
     persist(
-      liveSeats.filter((s) => s.id !== seatId),
+      snapToPlan(snapToPlan(liveSeats).filter((s) => s.id !== seatId)),
       tableShape,
       liveTable,
     );
+  };
+
+  const handleAutoArrange = () => {
+    if (!plan?.autoArrange) return;
+    persist(plan.autoArrange(liveSeats), tableShape, liveTable);
+  };
+
+  // Số người cần ghế = mọi người tham dự chưa báo vắng.
+  const attendingCount = (participants ?? []).filter(
+    (p) => p.attendance_status !== TrangThaiDiemDanh.VANG_MAT,
+  ).length;
+  const handleFitToCount = () => {
+    if (!plan?.fitToCount) return;
+    const taken = new Set(assignments.map((a) => a.vi_tri));
+    const next = plan.fitToCount(liveSeats, attendingCount, (label) => taken.has(label), () => crypto.randomUUID());
+    const cap = plan.capacity;
+    if (cap !== undefined && attendingCount > cap) {
+      messageApi.warning(`Phòng chỉ có ${cap} chỗ, còn ${attendingCount - cap} người chưa có ghế.`);
+    } else if (next.length > attendingCount) {
+      messageApi.info("Giữ nguyên bàn chính và các ghế đã có người, nên số ghế nhiều hơn số người.");
+    }
+    persist(next, tableShape, liveTable);
   };
 
   const handleRenameSeat = (seatId: string, label: string) => {
@@ -333,13 +359,15 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
           onAddFixture={handleAddFixture}
           onSeatMove={handleSeatMove}
           onTableChange={handleTableChange}
-          onDragEnd={() => persist(liveSeats, tableShape, liveTable)}
+          onDragEnd={() => persist(snapToPlan(liveSeats), tableShape, liveTable)}
           onSeatDelete={handleRemoveSeat}
           onFixtureMove={handleFixtureMove}
           onFixtureDelete={handleRemoveFixture}
           onRenameSeat={handleRenameSeat}
           onRenameCommit={() => persist(liveSeats, tableShape, liveTable)}
           plan={plan}
+          onAutoArrange={plan?.autoArrange ? handleAutoArrange : undefined}
+          fitToCount={plan?.fitToCount && attendingCount > 0 ? { count: attendingCount, onFit: handleFitToCount } : undefined}
         />
       ) : seats.length > 0 && viewMode === "3d" ? (
         <Room3DBoundary>

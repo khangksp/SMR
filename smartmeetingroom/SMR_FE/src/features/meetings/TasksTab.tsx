@@ -270,14 +270,12 @@ export function TaskModal({
 export function TaskBoard({
   tasks,
   showPeople = false,
-  showMeeting = false,
   onOpen,
   onStatus,
   onDeadline,
 }: {
   tasks: MeetingTask[];
   showPeople?: boolean;
-  showMeeting?: boolean;
   onOpen: (t: MeetingTask) => void;
   onStatus: (t: MeetingTask, s: TrangThaiCongViec) => void;
   onDeadline?: (t: MeetingTask) => void;
@@ -323,7 +321,6 @@ export function TaskBoard({
                   onClick={() => onOpen(t)}
                 >
                   <div className="tk-card__title">{t.ten_cong_viec}</div>
-                  {showMeeting && t.meeting_tieu_de && <div className="tk-card__meeting">{t.meeting_tieu_de}</div>}
                   <div className={`tk-dl tk-dl--${dl.tone}`}>
                     <CalendarOutlined /> {dl.text}
                     {"date" in dl && dl.date ? ` · ${dl.date}` : ""}

@@ -1150,8 +1150,16 @@ body {
   .tk-board { grid-template-columns: minmax(0, 1fr); } /* 1fr = minmax(auto,1fr): tên cuộc họp dài (một dòng, "…") đẩy cột rộng hơn màn */
 }
 
-/* trang Công việc + tên cuộc họp trên thẻ / popup việc */
-.tk-card__meeting { margin-top: 3px; font-size: 12px; color: #94a3b8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* trang Công việc: mỗi cuộc họp một thẻ + tên cuộc họp trên popup việc */
+.tkp-meets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr)); gap: 14px; }
+.tkp-meet { width: 100%; height: 100%; display: flex; flex-direction: column; gap: 6px; padding: 14px; border: 1px solid #e5e7eb; border-radius: 10px; background: #fff; font: inherit; text-align: left; cursor: pointer; box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04); transition: box-shadow 0.12s, transform 0.12s; }
+.tkp-meet:hover { box-shadow: 0 4px 14px rgba(15, 23, 42, 0.1); transform: translateY(-1px); }
+.tkp-meet:focus-visible { outline: 2px solid #AD171C; outline-offset: 2px; }
+.tkp-meet.is-done { background: #f8fafc; }
+.tkp-meet__title { font-weight: 600; color: #0f172a; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.tkp-meet.is-done .tkp-meet__title { color: #64748b; }
+.tkp-meet__sub { color: #64748b; font-size: 13px; }
+.tkp-meet .ant-progress { margin-top: auto; }
 .tk-modal__meeting { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: #64748b; }
 .tk-modal__meeting:hover { color: #AD171C; }
 .tkp-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; margin-bottom: 14px; }
@@ -1470,7 +1478,7 @@ body {
 @media (max-width: 480px) { .stage-lock { max-width: 170px; font-size: 11px; } }
 
 /* Màn hình chia sẻ phóng to từ TV trong phòng 3D */
-/* Lớp phòng 3D nằm dưới các nút sân khấu, trừ lúc mở bảng "Chọn góc nhìn" thì phủ lên hết (nút Tài liệu, thanh trên). */
+/* Lớp phòng 3D nằm dưới các nút sân khấu, trừ lúc mở màn hình TV phóng to thì phủ lên hết (nút Tài liệu, thanh trên). */
 .stage-3d { position: absolute; inset: 0; isolation: isolate; }
 .stage-3d:has([role="dialog"]) { z-index: 6; }
 .share-big { position: absolute; inset: 0; background: #000; }
@@ -1480,3 +1488,49 @@ body {
 .stage-bar, .stage-dock { transition: opacity 0.25s; }
 .bars-hidden { cursor: none; }
 .bars-hidden .stage-bar, .bars-hidden .stage-dock { opacity: 0; }
+
+/* Màn hình TV phóng to (bấm TV trong phòng 3D): lật từ dưới lên che trước mặt, đóng thì úp xuống. Chỉ động vào
+   transform/opacity để card đồ hoạ tự chạy, không khựng theo cảnh 3D. */
+.tvm { position: absolute; inset: 0; z-index: 6; overflow: hidden; perspective: 1300px; perspective-origin: 50% 40%; outline: none; }
+.tvm-dim { position: absolute; inset: 0; background: rgba(6, 8, 12, 0.72); animation: tvm-fade 0.4s ease-out both; }
+.tvm-panel { position: absolute; inset: clamp(8px, 2.4%, 24px); display: flex; flex-direction: column; overflow: hidden;
+  background: #202124; border: 1px solid rgba(255, 255, 255, 0.16); border-radius: 16px; transform-origin: 50% 100%;
+  will-change: transform; animation: tvm-up 0.52s cubic-bezier(0.22, 0.9, 0.28, 1) both; }
+.tvm.is-closing { pointer-events: none; }
+.tvm.is-closing .tvm-dim { animation: tvm-fade-out 0.36s ease-in both; }
+.tvm.is-closing .tvm-panel { animation: tvm-down 0.38s cubic-bezier(0.55, 0.05, 0.75, 0.35) both; }
+@keyframes tvm-up { from { transform: translateY(104%) rotateX(-58deg); } to { transform: none; } }
+@keyframes tvm-down { from { transform: none; } to { transform: translateY(104%) rotateX(-58deg); } }
+@keyframes tvm-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tvm-fade-out { from { opacity: 1; } to { opacity: 0; } }
+.tvm-screen { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.tvm-meet { position: absolute; inset: 0; width: 100%; height: 100%; transition: transform 0.45s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.3s; }
+.is-picking .tvm-meet { transform: scale(0.86); opacity: 0; }
+.tvm-views { position: absolute; inset: 0; display: grid; place-items: center; }
+.tvm-tiles { display: flex; flex-wrap: wrap; justify-content: center; }
+.tvm-tile { position: relative; flex: none; padding: 0; overflow: hidden; border: 0; border-radius: 12px; background: #3c4043; color: #fff;
+  cursor: pointer; opacity: 0; transform: translate(var(--dx), var(--dy)) scale(0.12);
+  transition: transform 0.5s cubic-bezier(0.2, 0.85, 0.25, 1), opacity 0.22s; transition-delay: calc(var(--i) * 45ms); }
+.is-picking .tvm-tile { opacity: 1; transform: none; }
+.is-picking .tvm-tile:disabled { opacity: 0.6; cursor: not-allowed; }
+.tvm-tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16); }
+.tvm-tile:hover:enabled::after { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.7); }
+.tvm-tile.is-active::after, .tvm-tile:focus-visible::after { box-shadow: inset 0 0 0 3px #8ab4f8; }
+.tvm-tile:focus-visible { outline: none; }
+.tvm-tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.tvm-tile__empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  font-size: 12px; color: rgba(255, 255, 255, 0.6); }
+.tvm-tile__name { position: absolute; left: 8px; bottom: 7px; display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px;
+  border-radius: 999px; background: rgba(0, 0, 0, 0.62); font-size: 12px; }
+.tvm-tile__name i { width: 7px; height: 7px; border-radius: 50%; }
+.tvm-tile__now { position: absolute; right: 8px; top: 7px; padding: 1px 8px; border-radius: 999px; background: #8ab4f8; color: #202124; font-size: 11px; }
+.tvm-bar { position: relative; display: flex; justify-content: center; padding: 8px 52px 10px; }
+.tvm-btn { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 14px; border: 0; border-radius: 999px;
+  background: #3c4043; color: #e8eaed; font-size: 13px; cursor: pointer; transition: background 0.15s; }
+.tvm-btn:hover { background: #50555a; }
+.tvm-btn:focus-visible { outline: 2px solid #8ab4f8; outline-offset: 2px; }
+.tvm-btn--close { position: absolute; right: 10px; width: 32px; padding: 0; justify-content: center; }
+@media (prefers-reduced-motion: reduce) {
+  .tvm-dim, .tvm-panel { animation-duration: 1ms !important; }
+  .tvm-meet, .tvm-tile { transition: none; }
+}

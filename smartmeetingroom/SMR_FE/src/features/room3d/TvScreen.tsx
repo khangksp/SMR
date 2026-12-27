@@ -23,7 +23,7 @@ export interface TvShare {
   name: string;
 }
 
-/** Tình trạng hình camera trên TV — Room3DView dựa vào đây để biết bấm TV thì mở camera hay mở bảng góc nhìn. */
+/** Tình trạng hình camera trên TV — Room3DView dựa vào đây để biết bấm TV thì mở camera hay mở màn hình họp phóng to. */
 export type TvCameraState = "none" | "loading" | "ok" | "error";
 
 /** Quá chừng này mà luồng camera chưa ra khung hình nào thì coi như camera không dùng được → chiếu lưới người dự. */
@@ -88,7 +88,7 @@ function drawMic(ctx: CanvasRenderingContext2D, cx: number, cy: number, s: numbe
 }
 
 /** Chia lưới cho n ô 16:9 sao cho ô to nhất trong khung w × h. */
-function bestGrid(n: number, w: number, h: number, gap: number) {
+export function bestGrid(n: number, w: number, h: number, gap: number) {
   let best = { cols: 1, rows: 1, tw: 0, th: 0 };
   for (let cols = 1; cols <= n; cols++) {
     const rows = Math.ceil(n / cols);
@@ -101,8 +101,9 @@ function bestGrid(n: number, w: number, h: number, gap: number) {
   return best;
 }
 
-/** Màn hình kiểu Google Meet / Teams: mỗi người có mặt một ô, người đang nói viền sáng. */
-function drawGrid(ctx: CanvasRenderingContext2D, W: number, H: number, title: string, people: TvPerson[], hint: string | null) {
+/** Màn hình kiểu Google Meet / Teams: mỗi người có mặt một ô, người đang nói viền sáng. Gợi ý bấm (`hint`) thay vào chỗ
+ *  số người ở dòng đầu, không chiếm thêm chỗ — lưới phải đứng yên khi rê chuột vào. */
+export function drawGrid(ctx: CanvasRenderingContext2D, W: number, H: number, title: string, people: TvPerson[], hint: string | null) {
   ctx.fillStyle = "#202124";
   ctx.fillRect(0, 0, W, H);
 
@@ -113,9 +114,9 @@ function drawGrid(ctx: CanvasRenderingContext2D, W: number, H: number, title: st
   ctx.textAlign = "left";
   ctx.fillText(fitText(ctx, title, W * 0.6), 18, head / 2 + 2);
   ctx.font = "18px 'Segoe UI', Roboto, Arial, sans-serif";
-  ctx.fillStyle = "#9aa0a6";
+  ctx.fillStyle = hint ? "#8ab4f8" : "#9aa0a6";
   ctx.textAlign = "right";
-  ctx.fillText(people.length ? `${people.length} người có mặt` : "Chưa có ai có mặt", W - 18, head / 2 + 2);
+  ctx.fillText(hint ?? (people.length ? `${people.length} người có mặt` : "Chưa có ai có mặt"), W - 18, head / 2 + 2);
 
   if (!people.length) {
     ctx.textAlign = "center";
@@ -129,7 +130,7 @@ function drawGrid(ctx: CanvasRenderingContext2D, W: number, H: number, title: st
     const n = shown.length + (more > 0 ? 1 : 0);
     const pad = 14;
     const gap = 10;
-    const areaH = H - head - pad - (hint ? 40 : 0);
+    const areaH = H - head - pad;
     const g = bestGrid(n, W - pad * 2, areaH, gap);
     const gridW = g.cols * g.tw + (g.cols - 1) * gap;
     const gridH = g.rows * g.th + (g.rows - 1) * gap;
@@ -189,8 +190,6 @@ function drawGrid(ctx: CanvasRenderingContext2D, W: number, H: number, title: st
       }
     }
   }
-
-  if (hint) drawHint(ctx, W, H, hint);
 }
 
 function drawHint(ctx: CanvasRenderingContext2D, W: number, H: number, hint: string) {
@@ -369,7 +368,7 @@ function HintTag({ text, width, height }: { text: string; width: number; height:
  * - Không có camera, hoặc camera không ra hình sau CAMERA_TIMEOUT_MS / báo lỗi → lưới người đang có mặt kiểu Meet.
  *
  * Nằm NGOÀI MergeStatic (cảnh tĩnh bị gộp) vì texture đổi liên tục. Bấm vào thì gọi `onClick` (Room3DView quyết định
- * mở màn hình chia sẻ / camera lớn hay bảng chọn góc nhìn).
+ * mở màn hình chia sẻ / camera lớn hay màn hình họp phóng to).
  */
 export function TvScreen({
   spec,
@@ -444,7 +443,7 @@ export function TvScreen({
   // nguyên khung hình cuối — không nháy sang lưới rồi lại về camera.
   const hadFrame = useRef(false);
   const lostCamera = camState === "none" || camState === "error";
-  const hint = onClick ? (hovered ? (showCamera ? "Bấm để xem lớn" : "Bấm để đổi góc nhìn") : null) : null;
+  const hint = onClick && hovered ? "Bấm để xem lớn" : null;
 
   // Lưới người dự: chỉ vẽ lại khi dữ liệu đổi (không tốn gì mỗi khung hình).
   useEffect(() => {

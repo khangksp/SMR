@@ -5,13 +5,14 @@ import {
   FlowerBasket,
   Microphone,
   Nameplate,
-  ObserverRow,
+  ObserverChair,
   Podium,
 } from "../Furniture";
 import { A1_SCREEN, FRONT_UNIT_Z, MAIN_DOOR_X, RoomShell, TECH_CHAIR } from "../RoomShell";
 import { LAYOUT_AREA, PALETTE, ROOM } from "../roomSpec";
 import { REACH, TABLE_SURFACE_Y, type TableFootprint } from "../tableGeometry";
 
+import { A1_SIDE_CHAIRS } from "./a1Layout";
 import type { RoomScene } from "./types";
 
 /**
@@ -66,21 +67,10 @@ function A1Decor({ footprint }: { footprint: TableFootprint }) {
       <FlowerBasket position={[0, 0, (footprint.frontArcZ + footprint.backArcZ) / 2]} />
       <Podium position={podium} />
 
-      {/* Hàng ghế dự thính dọc CẢ HAI tường. Ghế quay MẶT RA GIỮA PHÒNG: ghế hướng theo trục -Z
-          nội bộ, nên tường trái phải xoay -90° và tường phải +90° — đặt ngược lại là cả hàng ngồi
-          úp mặt vào tường. */}
-      <ObserverRow
-        x={-(ROOM.width / 2) + 0.62}
-        zStart={-ROOM.length / 2 + 2.6}
-        count={13}
-        rotationY={-Math.PI / 2}
-      />
-      <ObserverRow
-        x={ROOM.width / 2 - 0.62}
-        zStart={-ROOM.length / 2 + 2.6}
-        count={13}
-        rotationY={Math.PI / 2}
-      />
+      {/* Hàng ghế xanh dọc CẢ HAI tường — ghế thêm trên sơ đồ ngồi đúng vào những ghế này */}
+      {A1_SIDE_CHAIRS.map((c) => (
+        <ObserverChair key={`${c.x}|${c.z}`} position={[c.x, 0, c.z]} rotationY={c.rotationY} />
+      ))}
     </>
   );
 }
@@ -107,11 +97,14 @@ export const a1Scene: RoomScene = {
   Decor: A1Decor,
   Seat: ({ item, seatColor }) => (
     <>
-      <Chair
-        position={[item.x, 0, item.z]}
-        rotationY={item.rotationY}
-        highlight={item.speaking ? PALETTE.seatSpeaking : null}
-      />
+      {/* Ghế thêm (hàng xanh): ghế đã dựng sẵn trong Decor, không có micro bàn và biển tên */}
+      {!item.extra && (
+        <Chair
+          position={[item.x, 0, item.z]}
+          rotationY={item.rotationY}
+          highlight={item.speaking ? PALETTE.seatSpeaking : null}
+        />
+      )}
       {/* Avatar CHỈ hiện khi người đó đã điểm danh có mặt — vào phòng thì xuất hiện, rời đi thì
           biến mất. Ghế được gán nhưng chưa tới thì chỉ thấy ghế trống. */}
       {item.present && (
@@ -122,29 +115,33 @@ export const a1Scene: RoomScene = {
           handRaised={item.handRaised}
           userId={item.assignment?.user_id}
           docCount={item.docCount}
-          desk={A1_DESK}
+          desk={item.extra ? undefined : A1_DESK}
           seed={String(item.assignment?.user_id ?? item.seat.id)}
         />
       )}
-      {/* Micro đặt trên mặt bàn, ngay trước mặt người ngồi. Mặt bàn nằm trong khoảng 0,42–1,14 m
-          tính từ chỗ ngồi (xem REACH / SURFACE_DEPTH) nên 0,62 là vừa tầm tay. */}
-      <Microphone
-        position={[
-          item.x - Math.sin(item.rotationY) * 0.62,
-          TABLE_SURFACE_Y,
-          item.z - Math.cos(item.rotationY) * 0.62,
-        ]}
-        rotationY={item.rotationY}
-        active={item.speaking || item.micOn}
-      />
-      {/* Biển tên gắn lên lưng ghế: truyền thẳng toạ độ ghế, phần lệch ra sau lưng đã tính sẵn
-          trong hệ toạ độ nội bộ của biển. */}
-      <Nameplate
-        position={[item.x, 0, item.z]}
-        rotationY={item.rotationY}
-        color={seatColor}
-        text={item.assignment?.user?.ho_va_ten ?? item.seat.label}
-      />
+      {!item.extra && (
+        <>
+          {/* Micro đặt trên mặt bàn, ngay trước mặt người ngồi. Mặt bàn nằm trong khoảng 0,42–1,14 m
+              tính từ chỗ ngồi (xem REACH / SURFACE_DEPTH) nên 0,62 là vừa tầm tay. */}
+          <Microphone
+            position={[
+              item.x - Math.sin(item.rotationY) * 0.62,
+              TABLE_SURFACE_Y,
+              item.z - Math.cos(item.rotationY) * 0.62,
+            ]}
+            rotationY={item.rotationY}
+            active={item.speaking || item.micOn}
+          />
+          {/* Biển tên gắn lên lưng ghế: truyền thẳng toạ độ ghế, phần lệch ra sau lưng đã tính sẵn
+              trong hệ toạ độ nội bộ của biển. */}
+          <Nameplate
+            position={[item.x, 0, item.z]}
+            rotationY={item.rotationY}
+            color={seatColor}
+            text={item.assignment?.user?.ho_va_ten ?? item.seat.label}
+          />
+        </>
+      )}
     </>
   ),
   views: ({ chairEye }) => ({

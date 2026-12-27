@@ -1,4 +1,4 @@
-import { DeleteOutlined, PlusOutlined } from "@ant-design/icons";
+import { ColumnHeightOutlined, DeleteOutlined, PlusOutlined, TeamOutlined } from "@ant-design/icons";
 import { Button, Empty, Input, Segmented, Space, Typography } from "antd";
 import type { RoomPlan } from "@/features/room3d/plans";
 
@@ -42,6 +42,10 @@ interface SeatingLayoutEditorProps {
   fitHeight?: boolean;
   /** Phòng có mặt bằng 3D: bàn/TV/cửa vẽ sẵn theo phòng thật — ẩn nút đổi hình bàn, thêm màn hình/cửa. */
   plan?: RoomPlan | null;
+  /** Xếp đều lại mọi ghế theo số ghế (chỉ phòng có mặt bằng hỗ trợ — xem RoomPlan.autoArrange). */
+  onAutoArrange?: () => void;
+  /** Thêm/bớt ghế cho bằng số người họp rồi xếp đều. `count` hiện trên nút. */
+  fitToCount?: { count: number; onFit: () => void };
 }
 
 /**
@@ -69,6 +73,8 @@ export function SeatingLayoutEditor({
   onRenameCommit,
   fitHeight,
   plan,
+  onAutoArrange,
+  fitToCount,
 }: SeatingLayoutEditorProps) {
   return (
     <div className={`seat-editor${fitHeight ? " seat-editor-fit" : ""}`}>
@@ -85,6 +91,16 @@ export function SeatingLayoutEditor({
           <Button type="primary" icon={<PlusOutlined />} loading={saving} onClick={onAddSeat}>
             Thêm ghế
           </Button>
+          {onAutoArrange && (
+            <Button icon={<ColumnHeightOutlined />} disabled={saving} onClick={onAutoArrange}>
+              Xếp đều ghế
+            </Button>
+          )}
+          {fitToCount && (
+            <Button icon={<TeamOutlined />} disabled={saving} onClick={fitToCount.onFit}>
+              Khớp số ghế ({fitToCount.count} người)
+            </Button>
+          )}
           {!plan && <Button onClick={() => onAddFixture(FIXTURE_TYPE.SCREEN)}>+ Màn hình</Button>}
           {!plan && <Button onClick={() => onAddFixture(FIXTURE_TYPE.DOOR)}>+ Cửa</Button>}
         </Space>
@@ -112,7 +128,7 @@ export function SeatingLayoutEditor({
           />
           <Text type="secondary" style={{ display: "block", marginTop: 6, fontSize: 12 }}>
             {plan
-              ? "Kéo ghế — tự bám vào lưới; bàn lục giác tự dựng theo vòng ghế. Lưu tự động khi thả chuột."
+              ? "Đủ chỗ ở bàn chính thì ghế thêm nằm ở hàng ghế có sẵn trong phòng. Kéo ghế rồi thả: ghế tự vào đúng chỗ như phòng 3D, lưu tự động."
               : "Kéo ghế/bàn/màn hình/cửa — tự bám vào lưới để thẳng hàng. Kéo góc bàn để đổi cỡ. Lưu tự động khi thả chuột."}
           </Text>
         </div>

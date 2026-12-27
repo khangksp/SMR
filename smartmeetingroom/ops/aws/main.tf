@@ -50,6 +50,11 @@ variable "google_client_id" {
 variable "room_admin_emails" {
   description = "Email quản lý phòng họp, cách nhau dấu phẩy. Chạy smr_aws.py khoi-tao trên máy có SMR_BE/.env để tự điền"
 }
+variable "ten_mien_rieng" {
+  description = "Tên miền tự đăng ký đã trỏ về IP máy chủ, không bắt buộc. Khai trong ten_mien_rieng.auto.tfvars"
+  type        = list(string)
+  default     = []
+}
 variable "ssh_public_key" {
   description = "Khoá công khai để ssh vào máy EC2. Lệnh khoi-tao tự tạo cặp khoá ~/.ssh/smr_ec2 và điền vào đây"
 }

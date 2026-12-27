@@ -284,6 +284,12 @@ export const GUIDES: Guide[] = [
         placement: "bottomRight",
       },
       {
+        sel: ".tkp-meet",
+        title: "Việc theo từng cuộc họp",
+        body: "Mỗi thẻ là một cuộc họp, số ở góc phải là số việc còn phải làm. Bấm vào thẻ để xem các việc của cuộc họp đó.",
+        placement: "bottom",
+      },
+      {
         sel: ".tk-board .tk-card",
         title: "Bảng công việc",
         body: "Mỗi thẻ là một việc, nằm ở cột Chưa làm, Đang làm hoặc Hoàn thành. Kéo thẻ sang cột khác để đổi trạng thái, bấm vào thẻ để xem nội dung và người cùng làm.",

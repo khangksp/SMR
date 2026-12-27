@@ -8,14 +8,23 @@ import { acquireMic, type MicLease } from "@/utils/sharedMic";
 interface WebRTCSignal {
   meeting_id: number;
   from_user_id: number;
-  to_user_id: number;
+  from_sid: string;
   kind: "offer" | "answer" | "ice-candidate";
   payload: RTCSessionDescriptionInit | RTCIceCandidateInit;
 }
 
 interface JoinMeetingAck extends SocketAck {
-  online_user_ids?: number[];
+  media_peers?: MediaPeer[];
 }
+
+/** Một THIẾT BỊ đang nối tiếng/hình. Cùng một người mở web lẫn app là hai thiết bị, mỗi nơi một kết nối. */
+interface MediaPeer {
+  sid: string;
+  user_id: number;
+}
+
+/** Nhiều thiết bị của một người → báo trạng thái tốt nhất. */
+const STATE_RANK: PeerConnState[] = ["connected", "connecting", "new", "disconnected", "failed", "closed"];
 
 // STUN chỉ đủ khi 2 máy cùng mạng hoặc NAT "dễ"; máy qua 4G/hotspot (CGNAT) hay mạng cơ quan chặn
 // UDP thì phải đi vòng qua TURN relay, không thì kết nối "failed" → không nghe/không thấy màn hình.
@@ -47,17 +56,17 @@ export class FloorLockedError extends Error {
 }
 
 /** WebRTC mesh cho 1 cuộc họp — mỗi trình duyệt nối trực tiếp (peer-to-peer) với từng người khác
- * đang có mặt trong room Socket.IO của cuộc họp (`meeting_<id>`, join qua useMeetingRoom). Tín hiệu
+ * đang có mặt trong room Socket.IO của cuộc họp (`meeting_<id>`, join với `media: true`). Tín hiệu
  * bắt tay (offer/answer/ICE) đi qua Socket.IO event `webrtc_signal` (BE chỉ relay, không hiểu nội
  * dung); âm thanh/hình sau khi kết nối được thì đi thẳng peer-to-peer, không qua server.
  *
  * Bootstrap mesh — cần cả 2 chiều để không bỏ sót ai:
- * 1. Người ĐÃ có mặt nhận `participant_joined` khi có người mới vào → chủ động tạo kết nối tới
+ * 1. Người ĐÃ có mặt nhận `webrtc_peer_joined` khi có người mới vào → chủ động tạo kết nối tới
  *    người mới đó.
- * 2. Người MỚI vào tự gọi lại `join_meeting` (idempotent — không tốn thêm gì, chỉ để đọc ack) để
- *    lấy `online_user_ids` — danh sách ai ĐÃ có mặt trước mình — rồi chủ động tạo kết nối tới từng
+ * 2. Người MỚI vào tự gọi lại `join_meeting` (idempotent) với `media: true` để
+ *    lấy `media_peers` — danh sách ai ĐÃ có mặt trước mình — rồi chủ động tạo kết nối tới từng
  *    người đó. Thiếu bước này thì người mới vào sẽ không bao giờ biết ai đã có mặt (họ không còn
- *    bắn `participant_joined` cho người vào sau họ nữa), nên nếu người mới là người chia sẻ màn
+ *    bắn `webrtc_peer_joined` cho người vào sau họ nữa), nên nếu người mới là người chia sẻ màn
  *    hình/mở mic thì track sẽ không có kết nối nào để gửi tới cho những người ĐÃ ở đó từ trước —
  *    đúng bug đã gặp: người xem sau thấy đen thui vì không có track nào tới được.
  *
@@ -73,20 +82,21 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
     gateRef.current = gate;
   });
 
-  // Audio khoá theo "<user>:<trackId>" vì 1 người có thể gửi NHIỀU luồng tiếng cùng lúc: mic + âm
+  // Audio khoá theo "<user>:<sid>:<trackId>" vì 1 người có thể gửi NHIỀU luồng tiếng cùng lúc: mic + âm
   // thanh màn hình đang chia sẻ. Khoá theo user như trước thì luồng sau đè mất mic.
   const [rawAudioStreams, setRemoteAudioStreams] = useState<Map<string, MediaStream>>(new Map());
-  const [rawVideoStreams, setRemoteVideoStreams] = useState<Map<number, MediaStream>>(new Map());
+  const [rawVideoStreams, setRemoteVideoStreams] = useState<Map<string, { userId: number; stream: MediaStream }>>(new Map());
   const [localScreenStream, setLocalScreenStreamState] = useState<MediaStream | null>(null);
   /** Mic của chính mình đang mở (để đo mình có đang nói không — nhân vật 3D của mình cử động theo). */
   const [localMicStream, setLocalMicStream] = useState<MediaStream | null>(null);
-  const [peerStates, setPeerStates] = useState<Map<number, PeerConnState>>(new Map());
+  const [rawPeerStates, setPeerStates] = useState<Map<string, { userId: number; state: PeerConnState }>>(new Map());
 
-  const peersRef = useRef<Map<number, RTCPeerConnection>>(new Map());
+  // Khoá theo sid của thiết bị bên kia
+  const peersRef = useRef<Map<string, { userId: number; pc: RTCPeerConnection }>>(new Map());
   // ICE candidate tới trước offer/answer (bên kia bắn candidate ngay sau setLocalDescription, trước
   // khi emit SDP) → chưa có remoteDescription thì addIceCandidate lỗi và candidate mất luôn. Xếp hàng
   // rồi nạp sau khi setRemoteDescription xong.
-  const pendingCandidatesRef = useRef<Map<number, RTCIceCandidateInit[]>>(new Map());
+  const pendingCandidatesRef = useRef<Map<string, RTCIceCandidateInit[]>>(new Map());
   const micStreamRef = useRef<MediaStream | null>(null);
   const micLeaseRef = useRef<MicLease | null>(null);
   const micOpeningRef = useRef(false);
@@ -95,30 +105,30 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
   const screenStreamRef = useRef<MediaStream | null>(null);
 
   const emitSignal = useCallback(
-    (toUserId: number, kind: WebRTCSignal["kind"], payload: WebRTCSignal["payload"]) => {
-      getSocket().emit("webrtc_signal", { meeting_id: meetingId, to_user_id: toUserId, kind, payload });
+    (toSid: string, kind: WebRTCSignal["kind"], payload: WebRTCSignal["payload"]) => {
+      getSocket().emit("webrtc_signal", { meeting_id: meetingId, to_sid: toSid, kind, payload });
     },
     [meetingId],
   );
 
   const getOrCreatePeer = useCallback(
-    (peerUserId: number) => {
-      const existing = peersRef.current.get(peerUserId);
-      if (existing) return existing;
+    ({ sid, user_id: peerUserId }: MediaPeer) => {
+      const existing = peersRef.current.get(sid);
+      if (existing) return existing.pc;
 
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-      peersRef.current.set(peerUserId, pc);
+      peersRef.current.set(sid, { userId: peerUserId, pc });
       // Ghi ngay "chờ nối": chưa ai bật mic / chia sẻ thì chưa có gì để nối (kết nối chỉ thương lượng khi có
       // tiếng / hình) — vẫn phải đếm người đó là đang trực tuyến, không thì ô kết nối báo nhầm "Chỉ có bạn".
-      setPeerStates((prev) => (prev.has(peerUserId) ? prev : new Map(prev).set(peerUserId, "new")));
+      setPeerStates((prev) => (prev.has(sid) ? prev : new Map(prev).set(sid, { userId: peerUserId, state: "new" })));
 
       pc.onicecandidate = (e) => {
-        if (e.candidate) emitSignal(peerUserId, "ice-candidate", e.candidate.toJSON());
+        if (e.candidate) emitSignal(sid, "ice-candidate", e.candidate.toJSON());
       };
 
       pc.onconnectionstatechange = () => {
         console.info(`[WebRTC] peer ${peerUserId}: ${pc.connectionState}`);
-        setPeerStates((prev) => new Map(prev).set(peerUserId, pc.connectionState as PeerConnState));
+        setPeerStates((prev) => new Map(prev).set(sid, { userId: peerUserId, state: pc.connectionState }));
         if (pc.connectionState === "failed") {
           // Thử lại 1 lần bằng ICE restart (đổi mạng, NAT đóng...) — không thì bên kia đen/im mãi.
           pc.restartIce();
@@ -130,8 +140,9 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
 
       pc.ontrack = (e) => {
         if (e.track.kind === "audio") {
+          if (peerUserId === myUserId) return; // máy khác của chính mình: phát ra là vọng lại giọng mình
           // Mỗi track tiếng → 1 MediaStream riêng để <audio> phát độc lập (mic và tiếng màn hình).
-          const key = `${peerUserId}:${e.track.id}`;
+          const key = `${peerUserId}:${sid}:${e.track.id}`;
           const add = () => setRemoteAudioStreams((prev) => new Map(prev).set(key, new MediaStream([e.track])));
           const remove = () =>
             setRemoteAudioStreams((prev) => {
@@ -149,12 +160,12 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
           return;
         }
         const stream = e.streams[0] ?? new MediaStream([e.track]);
-        const addVideo = () => setRemoteVideoStreams((prev) => new Map(prev).set(peerUserId, stream));
+        const addVideo = () => setRemoteVideoStreams((prev) => new Map(prev).set(sid, { userId: peerUserId, stream }));
         const removeVideo = () =>
           setRemoteVideoStreams((prev) => {
-            if (prev.get(peerUserId) !== stream) return prev;
+            if (prev.get(sid)?.stream !== stream) return prev;
             const next = new Map(prev);
-            next.delete(peerUserId);
+            next.delete(sid);
             return next;
           });
         addVideo();
@@ -167,7 +178,7 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
         try {
           const offer = await pc.createOffer();
           await pc.setLocalDescription(offer);
-          if (pc.localDescription) emitSignal(peerUserId, "offer", pc.localDescription);
+          if (pc.localDescription) emitSignal(sid, "offer", pc.localDescription);
         } catch (err) {
           console.error("WebRTC: lỗi khi tạo offer:", err);
         }
@@ -180,27 +191,28 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
 
       return pc;
     },
-    [emitSignal],
+    [emitSignal, myUserId],
   );
 
-  const closePeer = useCallback((peerUserId: number) => {
-    peersRef.current.get(peerUserId)?.close();
-    peersRef.current.delete(peerUserId);
+  const closePeer = useCallback((sid: string) => {
+    peersRef.current.get(sid)?.pc.close();
+    peersRef.current.delete(sid);
+    pendingCandidatesRef.current.delete(sid);
     setPeerStates((prev) => {
-      if (!prev.has(peerUserId)) return prev;
+      if (!prev.has(sid)) return prev;
       const next = new Map(prev);
-      next.delete(peerUserId);
+      next.delete(sid);
       return next;
     });
     setRemoteAudioStreams((prev) => {
       const next = new Map(prev);
-      for (const key of prev.keys()) if (key.startsWith(`${peerUserId}:`)) next.delete(key);
+      for (const key of prev.keys()) if (key.split(":")[1] === sid) next.delete(key);
       return next.size === prev.size ? prev : next;
     });
     setRemoteVideoStreams((prev) => {
-      if (!prev.has(peerUserId)) return prev;
+      if (!prev.has(sid)) return prev;
       const next = new Map(prev);
-      next.delete(peerUserId);
+      next.delete(sid);
       return next;
     });
   }, []);
@@ -209,19 +221,19 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
     if (!myUserId || !Number.isFinite(meetingId)) return;
     const socket = getSocket();
 
-    const onJoined = (data: { user_id: number }) => {
-      if (data.user_id === myUserId) return;
-      getOrCreatePeer(data.user_id);
+    const onJoined = (data: MediaPeer & { meeting_id: number }) => {
+      if (data.meeting_id !== meetingId) return;
+      closePeer(data.sid); // bên kia đóng rồi mở lại màn họp: kết nối cũ đã chết, phải nối mới
+      getOrCreatePeer(data);
     };
 
-    const onLeft = (data: { user_id: number }) => {
-      if (data.user_id === myUserId) return;
-      closePeer(data.user_id);
+    const onLeft = (data: MediaPeer & { meeting_id: number }) => {
+      if (data.meeting_id === meetingId) closePeer(data.sid);
     };
 
-    const flushCandidates = async (peerUserId: number, pc: RTCPeerConnection) => {
-      const queued = pendingCandidatesRef.current.get(peerUserId) ?? [];
-      pendingCandidatesRef.current.delete(peerUserId);
+    const flushCandidates = async (sid: string, pc: RTCPeerConnection) => {
+      const queued = pendingCandidatesRef.current.get(sid) ?? [];
+      pendingCandidatesRef.current.delete(sid);
       for (const c of queued) {
         try {
           await pc.addIceCandidate(c);
@@ -232,32 +244,33 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
     };
 
     const onSignal = async (data: WebRTCSignal) => {
-      if (data.meeting_id !== meetingId || data.to_user_id !== myUserId) return;
-      const pc = getOrCreatePeer(data.from_user_id);
+      if (data.meeting_id !== meetingId) return;
+      const sid = data.from_sid;
+      const pc = getOrCreatePeer({ sid, user_id: data.from_user_id });
 
       try {
         if (data.kind === "offer") {
-          // "polite peer" đơn giản theo user_id — bên có id lớn hơn nhường (bỏ qua offer va chạm)
+          // "polite peer" đơn giản theo sid — bên có sid lớn hơn nhường (bỏ qua offer va chạm)
           // để tránh cả 2 bên cùng gửi offer 1 lúc làm kẹt trạng thái đàm phán (glare).
-          const polite = myUserId > data.from_user_id;
+          const polite = (socket.id ?? "") > sid;
           const collision = pc.signalingState !== "stable";
           if (collision && !polite) return;
           if (collision) await pc.setLocalDescription({ type: "rollback" });
 
           await pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
-          await flushCandidates(data.from_user_id, pc);
+          await flushCandidates(sid, pc);
           const answer = await pc.createAnswer();
           await pc.setLocalDescription(answer);
-          if (pc.localDescription) emitSignal(data.from_user_id, "answer", pc.localDescription);
+          if (pc.localDescription) emitSignal(sid, "answer", pc.localDescription);
         } else if (data.kind === "answer") {
           if (pc.signalingState !== "have-local-offer") return; // answer trễ/lặp — bỏ qua thay vì ném lỗi
           await pc.setRemoteDescription(data.payload as RTCSessionDescriptionInit);
-          await flushCandidates(data.from_user_id, pc);
+          await flushCandidates(sid, pc);
         } else if (data.kind === "ice-candidate") {
           if (!pc.remoteDescription) {
-            const list = pendingCandidatesRef.current.get(data.from_user_id) ?? [];
+            const list = pendingCandidatesRef.current.get(sid) ?? [];
             list.push(data.payload as RTCIceCandidateInit);
-            pendingCandidatesRef.current.set(data.from_user_id, list);
+            pendingCandidatesRef.current.set(sid, list);
             return;
           }
           await pc.addIceCandidate(data.payload as RTCIceCandidateInit);
@@ -267,20 +280,27 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
       }
     };
 
-    socket.on("participant_joined", onJoined);
-    socket.on("participant_left", onLeft);
-    socket.on("webrtc_signal", onSignal);
-
     let cancelled = false;
-    emitWithAck<JoinMeetingAck>("join_meeting", { meeting_id: meetingId }).then((ack) => {
-      if (cancelled || ack.status !== "ok") return;
-      for (const peerUserId of ack.online_user_ids ?? []) getOrCreatePeer(peerUserId);
-    });
+    // Mỗi lần nối lại là một sid mới, máy chủ và mọi người đã bỏ kết nối cũ → dựng lại từ đầu
+    const join = () => {
+      for (const sid of [...peersRef.current.keys()]) closePeer(sid);
+      emitWithAck<JoinMeetingAck>("join_meeting", { meeting_id: meetingId, media: true }).then((ack) => {
+        if (cancelled || ack.status !== "ok") return;
+        for (const peer of ack.media_peers ?? []) getOrCreatePeer(peer);
+      });
+    };
+
+    socket.on("connect", join);
+    socket.on("webrtc_peer_joined", onJoined);
+    socket.on("webrtc_peer_left", onLeft);
+    socket.on("webrtc_signal", onSignal);
+    if (socket.connected) join();
 
     return () => {
       cancelled = true;
-      socket.off("participant_joined", onJoined);
-      socket.off("participant_left", onLeft);
+      socket.off("connect", join);
+      socket.off("webrtc_peer_joined", onJoined);
+      socket.off("webrtc_peer_left", onLeft);
       socket.off("webrtc_signal", onSignal);
     };
   }, [meetingId, myUserId, getOrCreatePeer, closePeer, emitSignal]);
@@ -291,7 +311,7 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
   useEffect(() => {
     return () => {
       // eslint-disable-next-line react-hooks/exhaustive-deps
-      for (const pc of peersRef.current.values()) pc.close();
+      for (const { pc } of peersRef.current.values()) pc.close();
       // eslint-disable-next-line react-hooks/exhaustive-deps
       peersRef.current.clear();
       // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -324,7 +344,7 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
       const stream = lease.stream;
       micStreamRef.current = stream;
       setLocalMicStream(stream);
-      for (const pc of peersRef.current.values()) {
+      for (const { pc } of peersRef.current.values()) {
         for (const track of stream.getTracks()) pc.addTrack(track, stream);
       }
     } else {
@@ -334,7 +354,7 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
       micStreamRef.current = null;
       setLocalMicStream(null);
       for (const track of stream.getTracks()) {
-        for (const pc of peersRef.current.values()) {
+        for (const { pc } of peersRef.current.values()) {
           const sender = pc.getSenders().find((s) => s.track === track);
           if (sender) pc.removeTrack(sender);
         }
@@ -364,7 +384,7 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
       for (const t of stream.getVideoTracks()) t.contentHint = "detail";
       screenStreamRef.current = stream;
       setLocalScreenStreamState(stream);
-      for (const pc of peersRef.current.values()) {
+      for (const { pc } of peersRef.current.values()) {
         for (const track of stream.getTracks()) pc.addTrack(track, stream);
       }
       // Người dùng có thể dừng share bằng nút "Stop sharing" gốc của trình duyệt thay vì nút
@@ -382,7 +402,7 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
       setLocalScreenStreamState(null);
       for (const track of stream.getTracks()) {
         track.stop();
-        for (const pc of peersRef.current.values()) {
+        for (const { pc } of peersRef.current.values()) {
           const sender = pc.getSenders().find((s) => s.track === track);
           if (sender) pc.removeTrack(sender);
         }
@@ -409,14 +429,23 @@ export function useWebRTCMesh(meetingId: number, gate: MediaGate) {
     [rawAudioStreams, audible, sharerId],
   );
   const remoteVideoStreams = useMemo(
-    () => new Map([...rawVideoStreams].filter(([userId]) => userId === sharerId)),
+    () => new Map([...rawVideoStreams.values()].filter((v) => v.userId === sharerId).map((v) => [v.userId, v.stream])),
     [rawVideoStreams, sharerId],
   );
+  /** Theo người, không tính máy khác của chính mình. */
+  const peerStates = useMemo(() => {
+    const out = new Map<number, PeerConnState>();
+    for (const { userId, state } of rawPeerStates.values()) {
+      const cur = out.get(userId);
+      if (userId !== myUserId && (!cur || STATE_RANK.indexOf(state) < STATE_RANK.indexOf(cur))) out.set(userId, state);
+    }
+    return out;
+  }, [rawPeerStates, myUserId]);
 
   /** Bộ nhận tiếng của từng người — để đọc mức âm trong gói RTP (useVoiceActivity), không cần Web Audio. */
   const getAudioReceivers = useCallback(() => {
     const out: { userId: number; receiver: RTCRtpReceiver }[] = [];
-    for (const [userId, pc] of peersRef.current) {
+    for (const { userId, pc } of peersRef.current.values()) {
       if (pc.connectionState === "closed") continue;
       const { audible: ok, sharerId: sharer } = gateRef.current;
       if (!ok.has(userId) && userId !== sharer) continue; // người chưa được nói: nhân vật cũng không cử động theo

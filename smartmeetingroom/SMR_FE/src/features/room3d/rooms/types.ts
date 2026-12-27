@@ -76,6 +76,8 @@ export interface PlacedSeat {
   /** Hướng mặt người ngồi — tính từ cạnh bàn gần nhất. */
   rotationY: number;
   assignment: SeatingAssignment | null;
+  /** Ghế thêm: ngồi vào ghế vốn có trong phòng (extraSeats.ts), không thuộc bàn chính. */
+  extra: boolean;
   /** Đã điểm danh có mặt → mới hiện avatar. */
   present: boolean;
   speaking: boolean;

@@ -96,7 +96,8 @@ output "may_chu" {
     id = aws_instance.may_chu.id
     ip = aws_eip.may_chu.public_ip
     # Tên miền miễn phí trỏ sẵn về IP nằm trong tên. Chạy cả hai: một dịch vụ hỏng thì còn dịch vụ kia.
-    ten_mien = [for d in ["sslip.io", "nip.io"] : "${replace(aws_eip.may_chu.public_ip, ".", "-")}.${d}"]
+    # Tên đầu tiên là địa chỉ chính (đường dẫn trong thư mời, mã QR).
+    ten_mien = concat(var.ten_mien_rieng, [for d in ["sslip.io", "nip.io"] : "${replace(aws_eip.may_chu.public_ip, ".", "-")}.${d}"])
   }
 }
 output "db_host" { value = aws_db_instance.db.address }

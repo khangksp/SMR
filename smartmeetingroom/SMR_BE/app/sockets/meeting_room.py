@@ -18,6 +18,9 @@ _online_participants: dict[int, set[int]] = {}
 _sid_meetings: dict[str, set[int]] = {}
 # sid -> user_id, để biết một người còn mở cuộc họp ở cửa sổ khác hay không.
 _sid_user: dict[str, int] = {}
+# sid -> các meeting_id mà THIẾT BỊ này đang nối tiếng/hình (WebRTC). Tính theo thiết bị chứ không theo người: một
+# người mở cả web lẫn app thì mỗi nơi là một đầu nối riêng, gộp lại thì chỉ một nơi nghe/thấy được.
+_sid_media: dict[str, set[int]] = {}
 
 # Rời phòng rồi chờ bấy nhiêu giây mới tắt mic + dừng chia sẻ của người đó: rớt mạng chốc lát hay tải lại trang
 # thì vào lại kịp, không mất lượt đang nói.
@@ -48,7 +51,19 @@ def _release_later(app, meeting_id, user_id):
             app.logger.exception("Không thu được mic / chia sẻ của người đã rời phòng họp.")
 
 
+def is_media_peer(sid, meeting_id):
+    return meeting_id in _sid_media.get(sid, ())
+
+
+def _leave_media(meeting_id, sid, user_id):
+    if is_media_peer(sid, meeting_id):
+        _sid_media[sid].discard(meeting_id)
+        emit("webrtc_peer_left", {"meeting_id": meeting_id, "sid": sid, "user_id": user_id}, room=meeting_room_name(meeting_id))
+
+
 def _remove_from_meeting(meeting_id, user_id):
+    if _still_in_meeting(meeting_id, user_id):
+        return  # còn mở ở thiết bị khác
     online = _online_participants.get(meeting_id)
     if online and user_id in online:
         online.discard(user_id)
@@ -79,7 +94,21 @@ def handle_join_meeting(data):
     emit("participant_joined", {"user_id": user_id}, room=meeting_room_name(meeting_id))
     # online_user_ids: những ai ĐÃ có mặt trước mình — FE dùng để chủ động nối WebRTC tới họ luôn,
     # không chỉ chờ họ nối tới mình (họ sẽ không gửi participant_joined cho người vào SAU họ nữa).
-    return {"status": "ok", "online_user_ids": online_user_ids}
+    ack = {"status": "ok", "online_user_ids": online_user_ids}
+    if data.get("media"):
+        ack["media_peers"] = [
+            {"sid": sid, "user_id": _sid_user[sid]}
+            for sid in _sid_media
+            if sid != request.sid and is_media_peer(sid, meeting_id)
+        ]
+        _sid_media.setdefault(request.sid, set()).add(meeting_id)
+        emit(
+            "webrtc_peer_joined",
+            {"meeting_id": meeting_id, "sid": request.sid, "user_id": user_id},
+            room=meeting_room_name(meeting_id),
+            include_self=False,
+        )
+    return ack
 
 
 @socketio.on("leave_meeting")
@@ -93,6 +122,7 @@ def handle_leave_meeting(data):
     leave_room(meeting_room_name(meeting_id))
     _sid_meetings.get(request.sid, set()).discard(meeting_id)
     if user_id:
+        _leave_media(meeting_id, request.sid, user_id)
         _remove_from_meeting(meeting_id, user_id)
     return {"status": "ok"}
 
@@ -112,6 +142,9 @@ def handle_meeting_room_disconnect():
     meeting_ids = _sid_meetings.pop(request.sid, set())
     _sid_user.pop(request.sid, None)
     if not user_id:
+        _sid_media.pop(request.sid, None)
         return
     for meeting_id in meeting_ids:
+        _leave_media(meeting_id, request.sid, user_id)
         _remove_from_meeting(meeting_id, user_id)
+    _sid_media.pop(request.sid, None)

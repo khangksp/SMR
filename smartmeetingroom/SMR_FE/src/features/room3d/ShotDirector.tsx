@@ -2,18 +2,22 @@ import { useEffect, useLayoutEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 
+import type { EntranceControl } from "./arrival/entrance";
+import { startGlide, stepGlide, type Glide } from "./cameraGlide";
 import { sceneTalkingIds } from "./readingStore";
-import type { PlacedSeat, TvScreenSpec } from "./rooms/types";
+import type { PlacedSeat, RoomEntrance, TvScreenSpec } from "./rooms/types";
 
 /**
  * "Người quay phim" tự động cho sân khấu Trong cuộc họp.
  *
  * - Ai bật mic hoặc được Chủ trì cho phát biểu → camera TỪ TỪ lia vào cận cảnh người đó, đặt máy sau vai một người
  *   ngồi đối diện (góc nhìn của người khác trong phòng); không có ai ngồi đối diện thì quay chính diện.
- * - Đang quay người A mà người B bất ngờ nói chen (B mới bật mic / máy đo được tiếng B) → CẮT NGAY sang B.
+ * - Đang quay người A mà người B bất ngờ nói chen (B mới bật mic / máy đo được tiếng B) → lia nhanh sang B.
  * - Hai người trở lên cùng nói mà ngồi gần nhau → lùi máy ra một chút cho thấy cả nhóm.
  * - Nói xong (tắt mic, hết lượt) → chờ một nhịp rồi từ từ lùi về đúng góc máy cũ.
  * - Có người chia sẻ màn hình → quay thẳng vào TV trong phòng cho mọi người xem, tới khi thôi chia sẻ.
+ * - Có người mới vào mà không ai đang nói → quay ra cửa đón, nhìn theo tới lúc họ ngồi xuống (cửa nằm sau lưng góc
+ *   toàn cảnh, không quay ra thì chẳng ai thấy họ đi vào).
  * - Người dùng tự kéo / lăn chuột → nhường quyền, không giành lại cho tới khi có người nói MỚI.
  *
  * Chạy trong useFrame, đặt TRƯỚC CameraBounds để camera vẫn bị kẹp trong lòng phòng.
@@ -30,12 +34,15 @@ const GROUP_RADIUS = 3.0;
 /** Khoảng cách tối thiểu từ máy tới mặt người được quay (OrbitControls.minDistance = 1,6). */
 const MIN_SHOT_DIST = 1.75;
 
-/** Độ "nhanh" của chuyển động máy: càng lớn càng nhanh (1 − e^(−k·dt) mỗi khung hình). */
-const RATE_IN = 1.5; // từ góc thường lia vào người nói
-const RATE_SWITCH = 2.8; // một người ↔ cả nhóm
-const RATE_OUT = 1.05; // lùi về góc cũ
+/** Độ "chậm" của chuyển động máy (giây, xem cameraGlide.ts): tới nơi sau khoảng 2,4 lần số này. */
+const TIME_IN = 0.8; // từ góc thường lia vào người nói
+const TIME_SWITCH = 0.7; // người này → người khác, một người ↔ cả nhóm
+const TIME_OUT = 0.95; // lùi về góc cũ
+const TIME_WALK = 0.6; // quay ra cửa, nhìn theo người đang đi: chậm hơn thì họ vào mất
+/** Nâng máy khi lướt ngang phòng (m). */
+const LIFT = 0.4;
 
-type ShotKind = "single" | "group" | "screen";
+type ShotKind = "single" | "group" | "screen" | "walk";
 interface Shot {
   key: string;
   kind: ShotKind;
@@ -155,12 +162,25 @@ function screenShot(tv: TvScreenSpec, camera: THREE.Camera): Shot {
   return { key: `tv${dist.toFixed(1)}`, kind: "screen", ids: [], pos, target };
 }
 
+/** Đón người vào: máy đứng phía giữa phòng nhìn ra cửa. Chung một `key` cho mọi người đang vào — người dùng đã kéo máy
+ *  đi chỗ khác thì người vào kế tiếp không giành lại. */
+function walkShot(door: RoomEntrance, lookAt: [number, number, number], who: [number, number]): Shot {
+  const v = new THREE.Vector2(lookAt[0] - door.x, lookAt[2] - door.z);
+  v.setLength(Math.min(4.4, v.length()));
+  const pos = new THREE.Vector3(door.x + v.x, 2, door.z + v.y);
+  const target = pos.clone().add(new THREE.Vector3(who[0], 1, who[1]).sub(pos).setLength(MIN_SHOT_DIST));
+  return { key: "walk", kind: "walk", ids: [], pos, target };
+}
+
 export function ShotDirector({
   enabled,
   items,
   viewKey,
   screen = null,
   tv = null,
+  arrivals,
+  door,
+  lookAt,
   onShot,
 }: {
   /** Tắt (người dùng tắt "Tự lia camera", góc nhìn khoá, đang xem camera thật…) → đang quay thì lùi về góc cũ. */
@@ -172,6 +192,11 @@ export function ShotDirector({
   screen?: TvScreenSpec | null;
   /** Màn TV của phòng: vật chắn duy nhất đủ lớn để che kín khung hình. */
   tv?: TvScreenSpec | null;
+  /** Người đang đi từ cửa vào. */
+  arrivals: EntranceControl;
+  door?: RoomEntrance;
+  /** Điểm giữa phòng. */
+  lookAt: [number, number, number];
   /** Báo những người đang được quay cận (null = góc thường) — Room3DView ẩn tên người khác cho khung hình gọn. */
   onShot?: (ids: number[] | null) => void;
 }) {
@@ -179,9 +204,9 @@ export function ShotDirector({
   const controls = useThree((s) => s.controls) as { target: THREE.Vector3; domElement?: HTMLElement | null } | null;
 
   // Dữ liệu cuộc họp đổi qua props; vòng useFrame đọc qua ref để khỏi đăng ký lại mỗi lần.
-  const data = useRef({ enabled, items, screen, tv, onShot });
+  const data = useRef({ enabled, items, screen, tv, arrivals, door, lookAt, onShot });
   useLayoutEffect(() => {
-    data.current = { enabled, items, screen, tv, onShot };
+    data.current = { enabled, items, screen, tv, arrivals, door, lookAt, onShot };
   });
   const reported = useRef<string>("");
   const report = (shot: Shot | null) => {
@@ -196,8 +221,9 @@ export function ShotDirector({
     shot: null as Shot | null,
     home: null as { pos: THREE.Vector3; target: THREE.Vector3 } | null,
     paused: false,
-    rate: RATE_IN,
-    cut: false,
+    time: TIME_IN,
+    /** null = máy đang do người dùng / CameraRig giữ, lần lia tới bắt đầu từ chỗ máy đang đứng. */
+    glide: null as Glide | null,
     activeSince: new Map<number, number>(),
     talkLast: new Map<number, number>(),
     pendingKey: "",
@@ -211,6 +237,7 @@ export function ShotDirector({
     s.shot = null;
     s.home = null;
     s.paused = false;
+    s.glide = null;
     s.pendingKey = "";
     reported.current = "";
     data.current.onShot?.(null);
@@ -251,7 +278,7 @@ export function ShotDirector({
 
   useFrame((_, dt) => {
     const s = st.current;
-    const { enabled: on, items: seats, screen, tv } = data.current;
+    const { enabled: on, items: seats, screen, tv, arrivals, door, lookAt } = data.current;
     if (!controls) return;
     const now = performance.now();
 
@@ -288,6 +315,9 @@ export function ShotDirector({
       const lp = byId.get(latest)!;
       const near = focus.map((u) => byId.get(u)!).filter((p) => Math.hypot(p.x - lp.x, p.z - lp.z) <= GROUP_RADIUS);
       want = clearOfTv(near.length >= 2 ? groupShot(near) : singleShot(lp, people), tv);
+    } else if (on && door && arrivals.walkers.size) {
+      want = walkShot(door, lookAt, arrivals.walkers.values().next().value!);
+      if (s.shot?.kind === "walk") s.shot.target = want.target;
     }
     const wantKey = want?.key ?? "home";
     const curKey = s.mode === "shot" ? s.shot!.key : "home";
@@ -303,18 +333,8 @@ export function ShotDirector({
           // có người nói MỚI → (giành lại máy nếu người dùng đã kéo) quay người đó
           if (s.mode === "idle" || !s.home) {
             s.home = { pos: camera.position.clone(), target: controls.target.clone() };
-            s.rate = RATE_IN;
-            s.cut = false;
-          } else if (s.mode === "shot" && s.shot) {
-            const prev = s.shot;
-            const overlap = want.ids.some((u) => prev.ids.includes(u));
-            if (prev.kind === "single" && want.kind === "single") s.cut = true; // người khác nói chen → cắt ngay
-            else s.cut = !overlap;
-            s.rate = RATE_SWITCH;
-          } else {
-            s.rate = RATE_IN;
-            s.cut = false;
           }
+          s.time = want.kind === "walk" ? TIME_WALK : s.mode === "shot" ? TIME_SWITCH : TIME_IN;
           s.paused = false;
           s.shot = want;
           s.mode = "shot";
@@ -328,8 +348,7 @@ export function ShotDirector({
             s.home = null;
           } else {
             s.mode = "returning";
-            s.rate = RATE_OUT;
-            s.cut = false;
+            s.time = TIME_OUT;
           }
         }
       }
@@ -337,17 +356,15 @@ export function ShotDirector({
       s.pendingKey = "";
     }
 
-    if (s.paused || s.mode === "idle") return;
-    const goal = s.mode === "shot" ? s.shot! : s.home!;
-    if (s.cut) {
-      camera.position.copy(goal.pos);
-      controls.target.copy(goal.target);
-      s.cut = false;
-    } else {
-      const a = 1 - Math.exp(-s.rate * Math.min(dt, 0.1));
-      camera.position.lerp(goal.pos, a);
-      controls.target.lerp(goal.target, a);
+    if (s.paused || s.mode === "idle") {
+      s.glide = null;
+      return;
     }
+    const goal = s.mode === "shot" ? s.shot! : s.home!;
+    s.glide ??= startGlide(camera.position, controls.target);
+    // khung hình bị khựng (dựng lại giao diện lúc đổi người nói) thì đi tiếp từ chỗ cũ, không nhảy bù cả quãng
+    const lift = s.shot && s.shot.kind !== "screen" ? LIFT : 0;
+    stepGlide(s.glide, goal.pos, goal.target, s.time, Math.min(dt, 1 / 20), lift, camera.position, controls.target);
     camera.lookAt(controls.target);
     if (s.mode === "returning" && camera.position.distanceTo(goal.pos) < 0.02 && controls.target.distanceTo(goal.target) < 0.02) {
       s.mode = "idle";

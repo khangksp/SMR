@@ -625,29 +625,6 @@ export function ObserverChair({
   );
 }
 
-/** Một hàng ghế dự thính kê dọc tường. */
-export function ObserverRow({
-  x,
-  zStart,
-  count,
-  rotationY,
-  pitch = 0.56,
-}: {
-  x: number;
-  zStart: number;
-  count: number;
-  rotationY: number;
-  pitch?: number;
-}) {
-  return (
-    <group>
-      {Array.from({ length: count }, (_, i) => (
-        <ObserverChair key={i} position={[x, 0, zStart + i * pitch]} rotationY={rotationY} />
-      ))}
-    </group>
-  );
-}
-
 /** Dùng cho các khối phụ không cần chi tiết (hộp kỹ thuật, loa...). */
 export function SimpleBox({
   position,

@@ -1,11 +1,12 @@
-import { type MutableRefObject, useEffect } from "react";
+import { type CSSProperties, type MutableRefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useThree } from "@react-three/fiber";
 import * as THREE from "three";
-import { CloseOutlined, VideoCameraOutlined } from "@ant-design/icons";
-import { Button } from "antd";
+import { AppstoreOutlined, CloseOutlined, TeamOutlined, VideoCameraOutlined } from "@ant-design/icons";
 
 import { fitFovToAspect } from "./LiveCamera";
+import { hold3DRender } from "./renderPause";
 import type { ViewDef, ViewKey } from "./rooms/types";
+import { bestGrid, drawGrid, type TvPerson } from "./TvScreen";
 
 /** Chụp nhanh cảnh từ nhiều góc nhìn → ảnh JPEG (data URL) cho từng góc. */
 export type SnapshotFn = (views: { key: string; def: ViewDef; fallbackTarget: [number, number, number] }[]) => Record<string, string>;
@@ -63,149 +64,155 @@ export interface PickerTile {
   offline?: boolean;
 }
 
+const PAD = 14;
+const GAP = 10;
+
 /**
- * Bảng chọn góc nhìn "kiểu Meet" mở ra khi bấm vào màn TV trong phòng (lúc TV chiếu lưới người dự): mỗi góc nhìn một
- * ô có ảnh xem trước, bấm ô nào thì camera chuyển sang góc đó.
+ * Màn hình TV phóng to: bấm TV thì màn hình lật từ dưới lên che trước mặt, đóng thì úp xuống (CSS `.tvm` ở index.css).
+ * Mở ra thấy lưới người dự kiểu Meet trước; nút "Chọn góc nhìn" cho các góc nhìn bay ra từ chính nút đó.
  */
-export function ViewPickerOverlay({
+export function TvMonitorOverlay({
+  title,
+  people,
   tiles,
   current,
+  onOpened,
   onPick,
-  onClose,
+  onClosed,
 }: {
+  title: string;
+  people: TvPerson[];
   tiles: PickerTile[];
   current: ViewKey;
+  /** Đã lật lên xong — lúc này mới nên làm việc nặng (chụp ảnh xem trước). */
+  onOpened: () => void;
   onPick: (key: ViewKey) => void;
-  onClose: () => void;
+  /** Đã úp xuống xong — gỡ lớp phủ. */
+  onClosed: () => void;
 }) {
+  const [closing, setClosing] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [size, setSize] = useState({ w: 0, h: 0 });
+  const rootRef = useRef<HTMLDivElement>(null);
+  const screenRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  // Đang lật lên thì tạm thôi vẽ phòng 3D phía sau, nhường card đồ hoạ cho hoạt ảnh
+  const release = useRef<(() => void) | null>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    release.current = hold3DRender();
+    rootRef.current?.focus({ preventScroll: true });
+    return () => release.current?.();
+  }, []);
+
+  const close = () => {
+    release.current?.();
+    setClosing(true);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, []);
+
+  useLayoutEffect(() => {
+    const el = screenRef.current;
+    if (!el) return;
+    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
+    const c = canvasRef.current;
+    const ctx = c?.getContext("2d");
+    if (!c || !ctx || !size.w || !size.h) return;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    c.width = Math.round(size.w * dpr);
+    c.height = Math.round(size.h * dpr);
+    ctx.scale(dpr, dpr);
+    drawGrid(ctx, size.w, size.h, title, people, null);
+  }, [size, title, people]);
+
+  const g = bestGrid(tiles.length, size.w - PAD * 2, size.h - PAD * 2, GAP);
 
   return (
     <div
+      ref={rootRef}
       role="dialog"
-      aria-label="Chọn góc nhìn"
-      onClick={onClose}
-      style={{
-        position: "absolute",
-        inset: 0,
-        // trên cả nút "Tài liệu" của sân khấu (StageItemDock, zIndex 5)
-        zIndex: 6,
-        background: "rgba(10,12,16,0.78)",
-        backdropFilter: "blur(3px)",
-        display: "flex",
-        flexDirection: "column",
-        padding: "clamp(10px, 3%, 28px)",
-        overflow: "auto",
-      }}
+      aria-label="Màn hình phòng họp"
+      tabIndex={-1}
+      className={`tvm${closing ? " is-closing" : ""}${picking ? " is-picking" : ""}`}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12, color: "#fff" }}>
-        <span style={{ fontWeight: 600, fontSize: 15 }}>Chọn góc nhìn</span>
-        <span style={{ color: "rgba(255,255,255,0.55)", fontSize: 12 }}>Bấm vào một ô để xem phòng từ góc đó</span>
-        <Button
-          type="text"
-          aria-label="Đóng"
-          icon={<CloseOutlined style={{ color: "#fff" }} />}
-          style={{ marginLeft: "auto" }}
-          onClick={onClose}
-        />
-      </div>
+      <div className="tvm-dim" onClick={close} />
       <div
-        onClick={(e) => e.stopPropagation()}
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(min(150px, 42%), 1fr))",
-          gap: 10,
-          alignContent: "center",
-          flex: 1,
-          maxWidth: 980,
-          width: "100%",
-          margin: "0 auto",
+        className="tvm-panel"
+        onAnimationEnd={(e) => {
+          if (e.target !== e.currentTarget) return;
+          if (closing) return onClosed();
+          release.current?.();
+          onOpened();
         }}
       >
-        {tiles.map((t) => {
-          const active = t.key === current;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              disabled={t.offline}
-              title={t.offline ? "Camera chưa có tín hiệu — thử lại sau" : undefined}
-              onClick={() => onPick(t.key)}
-              style={{
-                position: "relative",
-                padding: 0,
-                border: `2px solid ${active ? "#8ab4f8" : "rgba(255,255,255,0.14)"}`,
-                borderRadius: 12,
-                overflow: "hidden",
-                background: "#202124",
-                cursor: t.offline ? "not-allowed" : "pointer",
-                opacity: t.offline ? 0.6 : 1,
-                aspectRatio: "16 / 9",
-              }}
-            >
-              {t.image ? (
-                <img src={t.image} alt="" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
-              ) : (
-                <div
-                  style={{
-                    position: "absolute",
-                    inset: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: 4,
-                    color: "rgba(255,255,255,0.45)",
-                    fontSize: 12,
-                  }}
-                >
-                  {t.live ? <VideoCameraOutlined style={{ fontSize: 26 }} /> : "…"}
-                  {t.offline && <span>Chưa có tín hiệu</span>}
-                </div>
-              )}
-              <span
-                style={{
-                  position: "absolute",
-                  left: 8,
-                  bottom: 6,
-                  padding: "2px 9px",
-                  borderRadius: 999,
-                  fontSize: 12,
-                  color: "#fff",
-                  background: "rgba(0,0,0,0.6)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 6,
-                }}
-              >
-                {t.live && (
-                  <span style={{ width: 7, height: 7, borderRadius: 4, background: t.offline ? "#8c8c8c" : "#ff4d4f" }} />
-                )}
-                {t.label}
-              </span>
-              {active && (
-                <span
-                  style={{
-                    position: "absolute",
-                    right: 8,
-                    top: 6,
-                    padding: "1px 8px",
-                    borderRadius: 999,
-                    fontSize: 11,
-                    color: "#202124",
-                    background: "#8ab4f8",
-                  }}
-                >
-                  Đang xem
-                </span>
-              )}
-            </button>
-          );
-        })}
+        <div ref={screenRef} className="tvm-screen">
+          <canvas
+            ref={canvasRef}
+            className="tvm-meet"
+            role="img"
+            aria-label={`Người có mặt: ${people.map((p) => p.name).join(", ") || "chưa có ai"}`}
+          />
+          <div className="tvm-views" inert={!picking}>
+            <div className="tvm-tiles" style={{ width: g.cols * g.tw + (g.cols - 1) * GAP + 1, gap: GAP }}>
+              {tiles.map((t, i) => {
+                const active = t.key === current;
+                // Vị trí ô so với giữa màn hình → điểm xuất phát là nút "Chọn góc nhìn" ở giữa mép dưới
+                const row = Math.floor(i / g.cols);
+                const inRow = row === g.rows - 1 ? tiles.length - row * g.cols : g.cols;
+                const dx = -((i % g.cols) - (inRow - 1) / 2) * (g.tw + GAP);
+                const dy = size.h / 2 - (row - (g.rows - 1) / 2) * (g.th + GAP);
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    className={`tvm-tile${active ? " is-active" : ""}`}
+                    disabled={t.offline}
+                    title={t.offline ? "Camera chưa có tín hiệu — thử lại sau" : undefined}
+                    onClick={() => {
+                      onPick(t.key);
+                      close();
+                    }}
+                    style={{ width: g.tw, height: g.th, "--dx": `${dx}px`, "--dy": `${dy}px`, "--i": i } as CSSProperties}
+                  >
+                    {t.image ? (
+                      <img src={t.image} alt="" />
+                    ) : (
+                      <span className="tvm-tile__empty">
+                        {t.live ? <VideoCameraOutlined style={{ fontSize: 26 }} /> : "…"}
+                        {t.offline && <span>Chưa có tín hiệu</span>}
+                      </span>
+                    )}
+                    <span className="tvm-tile__name">
+                      {t.live && <i style={{ background: t.offline ? "#8c8c8c" : "#ff4d4f" }} />}
+                      {t.label}
+                    </span>
+                    {active && <span className="tvm-tile__now">Đang xem</span>}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        <div className="tvm-bar">
+          <button type="button" className="tvm-btn" onClick={() => setPicking((v) => !v)}>
+            {picking ? <TeamOutlined /> : <AppstoreOutlined />}
+            {picking ? "Về màn hình họp" : "Chọn góc nhìn"}
+          </button>
+          <button type="button" className="tvm-btn tvm-btn--close" aria-label="Đóng" onClick={close}>
+            <CloseOutlined />
+          </button>
+        </div>
       </div>
     </div>
   );

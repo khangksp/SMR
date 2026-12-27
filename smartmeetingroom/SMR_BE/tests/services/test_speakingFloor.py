@@ -253,13 +253,16 @@ def test_signal_from_locked_member_loses_its_outgoing_media(app):
     room = Room("sig")
     ca, cc = _socket(app, room.a), _socket(app, room.chair)
     for c in (ca, cc):
-        assert c.emit("join_meeting", {"meeting_id": room.id}, callback=True)["status"] == "ok"
+        assert c.emit("join_meeting", {"meeting_id": room.id, "media": True}, callback=True)["status"] == "ok"
         c.get_received()
+    ack = ca.emit("join_meeting", {"meeting_id": room.id, "media": True}, callback=True)
+    chair_sid = ack["media_peers"][0]["sid"]
+    cc.get_received()
 
     def send(kind="offer"):
         ack = ca.emit(
             "webrtc_signal",
-            {"meeting_id": room.id, "to_user_id": room.chair.id, "kind": kind, "payload": {"type": kind, "sdp": SDP}},
+            {"meeting_id": room.id, "to_sid": chair_sid, "kind": kind, "payload": {"type": kind, "sdp": SDP}},
             callback=True,
         )
         assert ack["status"] == "ok"
@@ -276,7 +279,7 @@ def test_signal_from_locked_member_loses_its_outgoing_media(app):
 
     bad = ca.emit(
         "webrtc_signal",
-        {"meeting_id": room.id, "to_user_id": room.chair.id, "kind": "offer", "payload": {"type": "offer", "sdp": [SDP]}},
+        {"meeting_id": room.id, "to_sid": chair_sid, "kind": "offer", "payload": {"type": "offer", "sdp": [SDP]}},
         callback=True,
     )
     assert bad["status"] == "error"

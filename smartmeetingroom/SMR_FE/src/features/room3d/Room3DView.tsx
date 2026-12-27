@@ -11,6 +11,7 @@ import type { SeatingAssignment } from "@/types";
 import { EntranceControl, EntranceProvider } from "./arrival/entrance";
 import { FovRig, fitLens, LiveVideoPlane, useStreamImage } from "./LiveCamera";
 import { NavGridWarmup, WalkingAttendee } from "./arrival/WalkingAttendee";
+import { getRoomPlan } from "./plans";
 import { a1Scene } from "./rooms/a1";
 import type { CameraCalib } from "./cameraSolve";
 import type { PlacedSeat, RealCameraPose, RoomScene, Seat, SceneViewKey, ViewDef, ViewKey } from "./rooms/types";
@@ -21,7 +22,7 @@ import { setSceneSeats, setSceneSpeaker } from "./readingStore";
 import { SeatLabel } from "./SeatLabel";
 import { ShotDirector } from "./ShotDirector";
 import { type TvCameraState, type TvPerson, TvScreen, type TvShare } from "./TvScreen";
-import { type PickerTile, type SnapshotFn, SnapshotTaker, ViewPickerOverlay } from "./ViewPicker";
+import { type PickerTile, type SnapshotFn, SnapshotTaker, TvMonitorOverlay } from "./ViewPicker";
 import { pushIntoWalkArea } from "./walkArea";
 import { footprintFromSeats, snapToTable } from "./tableGeometry";
 
@@ -146,7 +147,7 @@ export function Room3DView({
     const t = window.setTimeout(() => setCamRetry((n) => n + 1), 30000);
     return () => window.clearTimeout(t);
   }, [camState]);
-  // Bảng chọn góc nhìn (bấm TV lúc không có camera) + ảnh xem trước từng góc
+  // Màn hình TV phóng to (bấm TV lúc không có camera) + ảnh xem trước từng góc; null = đang đóng
   const [picker, setPicker] = useState<Partial<Record<ViewKey, string>> | null>(null);
   const snapshotRef = useRef<SnapshotFn | null>(null);
   // Đang quay cận người nói (ShotDirector) → chỉ hiện tên người được quay, tên người ngồi sát máy khỏi che hình
@@ -194,7 +195,10 @@ export function Room3DView({
       x: (s.x / 100 - 0.5) * aw + offsetX,
       z: (s.y / 100 - 0.5) * al + offsetZ,
     }));
-    const footprint = footprintFromSeats(world.map((w) => ({ x: w.x, z: w.z })));
+    // Bàn chính chỉ dựng theo ghế ngồi ở bàn; ghế thêm ngồi vào ghế có sẵn trong phòng
+    const extra = getRoomPlan(scene.key)?.extraSpots?.(seats) ?? [];
+    const points = world.filter((_, i) => !extra[i]).map((w) => ({ x: w.x, z: w.z }));
+    const footprint = footprintFromSeats(points);
     if (!footprint) return null;
 
     // Ghép người vào ghế theo NHÃN ghế, không phải theo id: BE lưu SeatingAssignment.vi_tri bằng
@@ -202,10 +206,11 @@ export function Room3DView({
     // Sơ đồ 2D cũng ghép theo nhãn (xem SeatingChartVisual.tsx::assignmentByLabel).
     const bySeatLabel = new Map(assignments.map((a) => [a.vi_tri, a]));
 
-    const points = world.map((w) => ({ x: w.x, z: w.z }));
-
-    const items = world.map((w) => {
-      const snapped = scene.seatRotation
+    const items = world.map((w, i) => {
+      const spot = extra[i];
+      const snapped = spot
+        ? { x: spot.x, z: spot.z, rotationY: spot.rotationY }
+        : scene.seatRotation
         ? { rotationY: scene.seatRotation({ x: w.x, z: w.z }, points) }
         : snapToTable({ x: w.x, z: w.z }, footprint);
       const assignment = bySeatLabel.get(w.seat.label) ?? null;
@@ -217,6 +222,7 @@ export function Room3DView({
       return {
         ...w,
         ...snapped,
+        extra: !!spot,
         assignment,
         present,
         speaking,
@@ -242,7 +248,7 @@ export function Room3DView({
       const uid = it.assignment?.user_id;
       if (uid != null && it.present) seatOf.set(uid, [it.x, it.z]);
     }
-    return { footprint, items: shared, speakerAt, seatOf };
+    return { footprint, items: shared, tableItems: shared.filter((it) => !it.extra), speakerAt, seatOf };
   }, [seats, assignments, presentUserIds, speakingUserId, micOnUserIds, handRaisedUserIds, docCount, scene]);
   useLayoutEffect(() => {
     setSceneSpeaker(placed?.speakerAt ?? null);
@@ -368,19 +374,26 @@ export function Room3DView({
     return [...list.filter((p) => p.speaking), ...list.filter((p) => !p.speaking)];
   }, [tvPeople, placed, speakingUserId, micOnUserIds]);
 
-  const openPicker = useCallback(() => {
-    const shots =
-      snapshotRef.current?.(
-        (Object.keys(sceneViews) as SceneViewKey[]).map((key) => ({ key, def: sceneViews[key], fallbackTarget: scene.lookAt })),
-      ) ?? {};
-    setPicker(shots);
+  // Chụp ảnh xem trước SAU khi màn hình đã lật lên, mỗi nhịp một góc — chụp cả loạt lúc bấm thì hoạt ảnh bị khựng
+  const shotTimer = useRef(0);
+  useEffect(() => () => window.clearTimeout(shotTimer.current), []);
+  const takeShots = useCallback(() => {
+    const keys = Object.keys(sceneViews) as SceneViewKey[];
+    const next = (i: number) => {
+      const key = keys[i];
+      if (!key) return;
+      const shot = snapshotRef.current?.([{ key, def: sceneViews[key], fallbackTarget: scene.lookAt }]);
+      setPicker((p) => p && { ...p, ...shot });
+      shotTimer.current = window.setTimeout(() => next(i + 1), 40);
+    };
+    next(0);
   }, [sceneViews, scene]);
-  // Bấm vào TV: đang chiếu màn hình chia sẻ → phóng to màn hình đó; đang chiếu camera thật → xem camera lớn (có nút quay lại 3D); không thì mở bảng chọn góc nhìn
+  // Bấm vào TV: đang chiếu màn hình chia sẻ → phóng to màn hình đó; đang chiếu camera thật → xem camera lớn (có nút quay lại 3D); không thì mở màn hình họp phóng to
   const onTvClick = useCallback(() => {
     if (share && onShareClick) onShareClick();
     else if (camState === "ok" && views.camera) setView("camera");
-    else openPicker();
-  }, [share, onShareClick, camState, views, openPicker]);
+    else setPicker({});
+  }, [share, onShareClick, camState, views]);
   const pickerTiles = useMemo<PickerTile[]>(() => {
     if (!picker) return [];
     const tiles: PickerTile[] = (Object.keys(sceneViews) as SceneViewKey[]).map((key) => ({
@@ -426,7 +439,7 @@ export function Room3DView({
     );
   }
 
-  const { footprint, items } = placed;
+  const { footprint, items, tableItems } = placed;
   const cam = views[activeView]!;
   const locked = !!cam.locked;
   const cameraMode = activeView === "camera" && !!liveCamera;
@@ -545,14 +558,17 @@ export function Room3DView({
           </button>
         )}
         {picker && (
-          <ViewPickerOverlay
+          <TvMonitorOverlay
+            title={tvTitle ?? scene.label}
+            people={tvList}
             tiles={pickerTiles}
             current={activeView}
-            onPick={(k) => {
-              setView(k);
+            onOpened={takeShots}
+            onPick={setView}
+            onClosed={() => {
+              window.clearTimeout(shotTimer.current);
               setPicker(null);
             }}
-            onClose={() => setPicker(null)}
           />
         )}
         <Canvas
@@ -625,7 +641,7 @@ export function Room3DView({
               <scene.Shell />
             </MergeStatic>
             <MergeStatic depsKey={`${scene.key}|${navKey}`}>
-              <scene.Table footprint={footprint} items={items} />
+              <scene.Table footprint={footprint} items={tableItems} />
               {scene.Decor && <scene.Decor footprint={footprint} items={items} />}
             </MergeStatic>
 
@@ -694,6 +710,9 @@ export function Room3DView({
               viewKey={activeView}
               screen={share ? scene.tvScreen : null}
               tv={scene.tvScreen}
+              arrivals={entranceControl}
+              door={scene.entrance}
+              lookAt={scene.lookAt}
               onShot={setShotIds}
             />
             <CameraBounds enabled={!locked} scene={scene} />
@@ -813,8 +832,9 @@ const SeatSlot = memo(function SeatSlot({
 
       {showLabels && (!cameraMode || it.present) && (
         <SeatLabel
-          text={it.assignment?.user?.ho_va_ten ?? it.seat.label}
-          color={seatColor}
+          // còn đang đi vào thì ghế chưa có tên
+          text={(!arriving && it.assignment?.user?.ho_va_ten) || it.seat.label}
+          color={arriving ? scene.palette.seatEmpty : seatColor}
           position={[it.x, scene.overlayY.label, it.z]}
           onTop={cameraMode}
         />

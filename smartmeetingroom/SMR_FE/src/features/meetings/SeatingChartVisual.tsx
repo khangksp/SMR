@@ -152,7 +152,13 @@ export function SeatingChartVisual({
   // Chế độ xem của phòng có mặt bằng: ghế xếp lại thẳng hàng cho dễ nhìn (chỉ hiển thị). Chế độ
   // thiết kế vẫn kéo-thả đúng vị trí thật (vị trí đó dựng cả phòng 3D).
   const schematic = !!plan?.arrange && !editable;
-  const shownSeats = schematic ? plan!.arrange!(seats) : seats;
+  // Phòng có luật áp ghế vào mép bàn (A1): vẽ ghế đúng chỗ phòng 3D đặt — kể cả sơ đồ cũ lưu trước
+  // khi có luật này. Riêng lúc đang kéo thì để ghế đi theo chuột, thả ra mới áp vào bàn.
+  const shownSeats = schematic
+    ? plan!.arrange!(seats)
+    : plan?.snapSeats && !dragTarget
+      ? plan.snapSeats(seats)
+      : seats;
 
   const pointerToPercent = (e: React.PointerEvent) => {
     const rect = canvasRef.current?.getBoundingClientRect();

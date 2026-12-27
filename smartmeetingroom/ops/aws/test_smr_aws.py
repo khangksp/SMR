@@ -52,7 +52,7 @@ def test_goi_len_may_chu_khong_mang_theo_bi_mat_cua_may_nay(chay, monkeypatch, t
     chay()
     (tmp_path / "SMR_BE").mkdir()
     for ten, noi_dung in {".gitignore": ".env\n", "docker-compose.yml": "goc", ".env": "DB_PASSWORD=cua-may-nay\nVITE_ICE_SERVERS=[{\"urls\":\"turn:x\"}]\n",
-                          "SMR_BE/.env": "MAIL_PASSWORD=cua-may-nay\n", "SMR_BE/run.py": "x", "ghi-chu-rieng.md": "x"}.items():
+                          "SMR_BE/.env": "MAIL_PASSWORD=khoa-thu\nMAIL_OUTBOX_DIR=x\nDB_PASSWORD=cua-may-nay\nSECRET_KEY=cua-may-nay\n", "SMR_BE/run.py": "x", "ghi-chu-rieng.md": "x"}.items():
         (tmp_path / ten).write_text(noi_dung, encoding="utf-8")
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     monkeypatch.setattr(m, "ROOT", tmp_path)
@@ -62,6 +62,7 @@ def test_goi_len_may_chu_khong_mang_theo_bi_mat_cua_may_nay(chay, monkeypatch, t
         goc, be = z.read(".env").decode(), z.read("SMR_BE/.env").decode()
         assert all(z.getinfo(t).external_attr >> 16 & 0o077 == 0 for t in (".env", "SMR_BE/.env"))  # người khác trên máy không đọc được
     assert "cua-may-nay" not in goc + be
+    assert "MAIL_PASSWORD='khoa-thu'" in be and "MAIL_OUTBOX_DIR" not in be  # chỉ riêng phần gửi thư được mang theo
     assert "DB_HOST='smr-db.rds'" in goc and "DB_PASSWORD='bi-mat-DB_PASSWORD'" in goc
     assert """VITE_ICE_SERVERS='[{"urls":"turn:x"}]'""" in goc
     assert "TEN_MIEN='1-2-3-4.sslip.io, 1-2-3-4.nip.io'" in goc and "WEB_BASE_URL='https://1-2-3-4.sslip.io'" in goc

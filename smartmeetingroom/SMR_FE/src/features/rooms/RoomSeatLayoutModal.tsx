@@ -94,16 +94,24 @@ export function RoomSeatLayoutModal({ open, room, onClose }: RoomSeatLayoutModal
     persist(seats, tableShape, table, next);
   };
 
-  const handleAddSeat = () => {
-    const next = [...seats, createSeat(`Ghế ${seats.length + 1}`, seats.length)];
+  // Phòng có mặt bằng 3D: thêm / thả / xoá ghế xong thì đưa ghế về đúng chỗ phòng 3D đặt.
+  const plan = getRoomPlan(room?.mo_hinh_3d);
+  const snapToPlan = (list: Seat[]) => (plan?.snapSeats ? plan.snapSeats(list) : list);
+  const commitSeats = (next: Seat[]) => {
     setSeats(next);
     persist(next, tableShape, table);
   };
 
+  const handleAddSeat = () => {
+    const next = plan?.addSeat
+      ? plan.addSeat(seats, crypto.randomUUID())
+      : [...seats, createSeat(`Ghế ${seats.length + 1}`, seats.length)];
+    if (next.length === seats.length) messageApi.warning(`Phòng đã đủ ${plan?.capacity} chỗ, không thêm được nữa.`);
+    else commitSeats(next);
+  };
+
   const handleRemoveSeat = (seatId: string) => {
-    const next = seats.filter((s) => s.id !== seatId);
-    setSeats(next);
-    persist(next, tableShape, table);
+    commitSeats(snapToPlan(snapToPlan(seats).filter((s) => s.id !== seatId)));
   };
 
   const handleRenameSeat = (seatId: string, label: string) => {
@@ -158,13 +166,14 @@ export function RoomSeatLayoutModal({ open, room, onClose }: RoomSeatLayoutModal
         onAddFixture={handleAddFixture}
         onSeatMove={handleSeatMove}
         onTableChange={setTable}
-        onDragEnd={() => persist(seats, tableShape, table)}
+        onDragEnd={() => commitSeats(snapToPlan(seats))}
         onSeatDelete={handleRemoveSeat}
         onFixtureMove={handleFixtureMove}
         onFixtureDelete={handleRemoveFixture}
         onRenameSeat={handleRenameSeat}
         onRenameCommit={() => persist(seats, tableShape, table)}
-        plan={getRoomPlan(room?.mo_hinh_3d)}
+        plan={plan}
+        onAutoArrange={plan?.autoArrange ? () => commitSeats(plan.autoArrange!(seats)) : undefined}
       />
     </Modal>
   );

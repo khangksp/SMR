@@ -85,6 +85,11 @@ export function MeetingCallPage() {
   // Ai đang nói thật → nhân vật 3D cử động theo; chỉ đo khi đang mở phòng 3D
   useVoiceActivity(getAudioReceivers, localMicStream, user?.id, view === "room");
   const { data: meeting } = useMeeting(meetingId);
+  // Trang này nằm ngoài AppLayout nên phải tự nghe tin cuộc họp bắt đầu / kết thúc
+  useSocketEvent<{ meeting_id: number }>("meeting_status_changed", (data) => {
+    if (data.meeting_id === meetingId) queryClient.invalidateQueries({ queryKey: ["meeting", meetingId] });
+  });
+  const ended = meeting?.trang_thai === "DA_KET_THUC" || meeting?.trang_thai === "DA_HUY";
   const { data: participants } = useMeetingParticipants(meetingId);
   const { data: queue } = useSpeakingQueue(meetingId);
   const turn = useSpeakingTurnRecorder({ meetingId, queue, userId: user?.id, enabled: live });
@@ -93,7 +98,7 @@ export function MeetingCallPage() {
   const hand = !myRequest ? "none" : myRequest.trang_thai === TrangThaiPhatBieu.DA_CHAP_NHAN ? "accepted" : "waiting";
   const peers = Array.from(peerStates.values());
   const connected = peers.filter((s) => s === "connected").length;
-  const shareStream = session && session.user_id !== user?.id ? remoteVideoStreams.get(session.user_id) : undefined;
+  const shareStream = session ? remoteVideoStreams.get(session.user_id) : undefined;
   const sharerName = session
     ? session.user_id === user?.id
       ? "Bạn"
@@ -214,8 +219,10 @@ export function MeetingCallPage() {
       waitingFor: myRequest?.cho_nguoi ?? null,
       recording: turn.phase === "recording",
       error,
+      // Hết họp: app chép thẳng hai giá trị này vào trạng thái phòng họp nên tự rời phòng, về màn chi tiết
+      ...(ended && { inCall: false, room: false }),
     }),
-    [live, view, myMuted, peers.length, connected, speakerName, shareStream, hand, canSpeak, myTurn, isNext, myRequest?.cho_nguoi, turn.phase, error],
+    [ended, live, view, myMuted, peers.length, connected, speakerName, shareStream, hand, canSpeak, myTurn, isNext, myRequest?.cho_nguoi, turn.phase, error],
   );
   useEffect(() => {
     if (embedded) post(state);

@@ -5,7 +5,8 @@ import { useBatchedMeshes } from "../../batching";
 import type { PlacedSeat, TvScreenSpec } from "../types";
 
 import { seatClusters } from "./seatClusters";
-import { COLUMN, DISPLAY, PALETTE, deskColumn, rightDeskRow } from "./spec";
+import { CLUSTER_CHAIR_Z, CLUSTER_PITCH, CLUSTER_SEATS } from "./layout";
+import { DISPLAY, PALETTE, deskColumn, rightDeskRow } from "./spec";
 
 
 /** Tâm tấm mặt bàn. Mặt trên ≈ 0,75 m — bàn văn phòng tiêu chuẩn, và là chỗ cẳng tay / bàn tay người
@@ -342,7 +343,7 @@ export function WorkbenchCluster({
               <boxGeometry args={[0.4, 0.016, 0.13]} />
               <meshStandardMaterial color="#17191d" roughness={0.8} />
             </mesh>
-            <MeetingChair position={[0, 0, rowDepth / 2 + 0.55]} />
+            <MeetingChair position={[0, 0, CLUSTER_CHAIR_Z]} />
 
             {/* Dãy -Z */}
             <Monitor position={[0, TABLE_SURFACE_Y, -0.2]} rotationY={Math.PI} />
@@ -350,7 +351,7 @@ export function WorkbenchCluster({
               <boxGeometry args={[0.4, 0.016, 0.13]} />
               <meshStandardMaterial color="#17191d" roughness={0.8} />
             </mesh>
-            <MeetingChair position={[0, 0, -rowDepth / 2 - 0.55]} rotationY={Math.PI} />
+            <MeetingChair position={[0, 0, -CLUSTER_CHAIR_Z]} rotationY={Math.PI} />
           </group>
         );
       })}
@@ -530,10 +531,6 @@ export function InteractiveDisplay({
 }
 
 /* ------------------------------------------------------------------ đồ đạc cả phòng */
-
-/** Mỗi cụm bàn máy tính: 2 chỗ MỖI BÊN ⇒ đúng 4 ghế + 4 máy như phòng thật. */
-const CLUSTER_SEATS = 2;
-const CLUSTER_PITCH = COLUMN.deskLength / CLUSTER_SEATS;
 
 /**
  * Vị trí hai cụm bàn máy tính, mỗi cụm sát giữa một tường TV:

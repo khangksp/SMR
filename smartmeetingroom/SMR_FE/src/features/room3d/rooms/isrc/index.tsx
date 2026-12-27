@@ -69,11 +69,14 @@ export const isrcScene: RoomScene = {
   seatRotation: faceOwnTable,
   Seat: ({ item, seatColor }) => (
     <>
-      <MeetingChair
-        position={[item.x, 0, item.z]}
-        rotationY={item.rotationY}
-        highlight={item.speaking ? PALETTE.seatSpeaking : null}
-      />
+      {/* Ghế thêm: ghế ở bàn máy tính đã dựng sẵn trong Decor */}
+      {!item.extra && (
+        <MeetingChair
+          position={[item.x, 0, item.z]}
+          rotationY={item.rotationY}
+          highlight={item.speaking ? PALETTE.seatSpeaking : null}
+        />
+      )}
       {item.present && (
         <Attendee
           position={[item.x, 0, item.z]}
@@ -81,7 +84,7 @@ export const isrcScene: RoomScene = {
           speaking={item.speaking}
           handRaised={item.handRaised}
           userId={item.assignment?.user_id}
-          docCount={item.docCount}
+          docCount={item.extra ? 0 : item.docCount} // trước mặt là bàn phím, không để giấy
           desk={ISRC_DESK}
           seed={String(item.assignment?.user_id ?? item.seat.id)}
         />

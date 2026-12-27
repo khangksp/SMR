@@ -293,11 +293,14 @@ def test_outsider_cannot_inject_webrtc_signals_into_a_meeting(app, client, make_
     mid = client.post("/api/v1/meetings", json=_meeting_payload(chair["id"]), headers=sec_h).get_json()["data"]["id"]
 
     member = socketio.test_client(app, auth={"token": sec_h["Authorization"].split()[1]})
-    assert member.emit("join_meeting", {"meeting_id": mid}, callback=True)["status"] == "ok"
+    assert member.emit("join_meeting", {"meeting_id": mid, "media": True}, callback=True)["status"] == "ok"
     member.get_received()
+    from app.sockets.meeting_room import _sid_media
+
+    member_sid = next(sid for sid, mids in _sid_media.items() if mid in mids)
 
     intruder = socketio.test_client(app, auth={"token": create_access_token(identity=str(outsider["id"]))})
-    ack = intruder.emit("webrtc_signal", {"meeting_id": mid, "to_user_id": secretary["id"], "kind": "offer", "payload": {}}, callback=True)
+    ack = intruder.emit("webrtc_signal", {"meeting_id": mid, "to_sid": member_sid, "kind": "offer", "payload": {}}, callback=True)
     assert ack["status"] == "error"
     assert not [m for m in member.get_received() if m["name"] == "webrtc_signal"]
 

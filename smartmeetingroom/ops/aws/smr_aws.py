@@ -122,8 +122,9 @@ def tep_env(out):
         "S3_REGION": REGION,
         # Mã cuộc họp gửi sang phần AI Meeting, khác bản chạy trên máy để hai bên không lẫn biên bản.
         "AI_MEETING_ID_PREFIX": "SMR-AWS-",
-        # Gửi thư, thông báo đẩy và camera ISRC để TẮT; chỉ khai khi người phụ trách đồng ý.
+        # Thông báo đẩy và camera ISRC để TẮT; chỉ khai khi người phụ trách đồng ý.
     }
+    be |= {k: v for k, v in dotenv(ROOT / "SMR_BE/.env").items() if k.startswith("MAIL_") and k != "MAIL_OUTBOX_DIR"}
     return {ten: "".join(f"{k}='{v}'\n" for k, v in d.items()) for ten, d in ((".env", compose), ("SMR_BE/.env", be))}
 
 
@@ -157,7 +158,8 @@ def trien_khai():
         goi.unlink(missing_ok=True)
     print("Đóng gói và chạy (lần đầu khoảng 10 phút)…", flush=True)
     ssh(ip, "unzip -qo ma-nguon.zip -d smr && rm ma-nguon.zip && cd smr && docker compose build -q"
-            " && docker compose up -d --remove-orphans && docker image prune -f >/dev/null")
+            " && docker compose up -d --remove-orphans && docker compose restart gateway"  # nginx nhớ IP của container cũ, không chạy lại là 502
+            " && docker image prune -f >/dev/null")
     cho_web(out)
 
 

@@ -26,7 +26,8 @@ python smr_aws.py trien-khai    # dựng hạ tầng, đưa mã nguồn lên, ch
 ```
 
 Sau đó vào Google Cloud Console → Credentials → OAuth client đang dùng, thêm hai địa chỉ web (`…sslip.io` và `…nip.io`)
-vào **Authorized JavaScript origins**. Chưa thêm thì trang vẫn mở được nhưng không đăng nhập được.
+vào **Authorized JavaScript origins**. Có tên miền riêng (ví dụ DuckDNS) thì trỏ về IP máy chủ, ghi
+`ten_mien_rieng = ["ten.duckdns.org"]` vào `ten_mien_rieng.auto.tfvars`, chạy lại `trien-khai` và thêm cả tên đó. Chưa thêm thì trang vẫn mở được nhưng không đăng nhập được.
 
 ## Vào máy chủ
 

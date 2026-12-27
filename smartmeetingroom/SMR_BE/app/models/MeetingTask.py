@@ -38,6 +38,7 @@ class MeetingTask(db.Model):
             "id": self.id,
             "meeting_id": self.meeting_id,
             "meeting_tieu_de": self.meeting.tieu_de if self.meeting else None,
+            "meeting_bat_dau": to_iso_utc(self.meeting.bat_dau_thuc_te or self.meeting.thoi_gian_bat_dau) if self.meeting else None,
             "block_id": self.block_id,
             "ten_cong_viec": self.ten_cong_viec,
             "noi_dung": self.noi_dung,
