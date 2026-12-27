@@ -20,6 +20,8 @@ const ISRC_NAMEPLATE: NameplateMount = { y: 0.9, z: 0.262, tilt: 0.13 };
 
 /** Chỗ đặt sấp tài liệu trước mặt người ngồi: mép bàn lục giác cách ghế 0,3 m (SEAT_TO_EDGE) → tâm sấp ở 0,45 m. */
 const ISRC_DESK = { y: TABLE_SURFACE_Y, z: -0.45, edge: 0.3 };
+/** Ghế thêm ở bàn máy tính: trước mặt là bàn phím nên giấy nằm bên phải bàn phím. */
+const ISRC_PC_DESK = { ...ISRC_DESK, x: 0.32, z: -0.36 };
 
 /** Cửa chính và mặt chữ phòng server song song nhau — góc nhìn "Toàn cảnh" đi dọc pháp tuyến cửa. */
 const ENTRANCE = wallSegment(WALL.entrance);
@@ -84,8 +86,8 @@ export const isrcScene: RoomScene = {
           speaking={item.speaking}
           handRaised={item.handRaised}
           userId={item.assignment?.user_id}
-          docCount={item.extra ? 0 : item.docCount} // trước mặt là bàn phím, không để giấy
-          desk={ISRC_DESK}
+          docCount={item.docCount}
+          desk={item.extra ? ISRC_PC_DESK : ISRC_DESK}
           seed={String(item.assignment?.user_id ?? item.seat.id)}
         />
       )}

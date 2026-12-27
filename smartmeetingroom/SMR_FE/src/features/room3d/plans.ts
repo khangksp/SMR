@@ -18,8 +18,11 @@ type PlanSeat = { id: string; label: string; x: number; y: number };
 export interface RoomPlan {
   /** Tỉ lệ rộng / dài của vùng sơ đồ ghế — khung 2D giữ đúng tỉ lệ này để mặt bằng không méo. */
   aspect: number;
+  /** Phòng dài: màn hình đủ rộng thì vẽ xoay ngang (màn hình phòng ở bên phải). Chỉ đổi cách vẽ,
+   *  toạ độ ghế giữ nguyên; `Backdrop` phải tự xoay khi nhận `landscape`. */
+  canLandscape?: boolean;
   /** `schematic`: đang vẽ vị trí ghế đã xếp lại (`arrange`) — bàn dựng thẳng, cỡ cố định. */
-  Backdrop: ComponentType<{ seats: { x: number; y: number }[]; schematic?: boolean; gridStep?: number }>;
+  Backdrop: ComponentType<{ seats: { x: number; y: number }[]; schematic?: boolean; gridStep?: number; landscape?: boolean }>;
   /** Vị trí ghế để HIỂN THỊ ở chế độ xem (xếp thẳng hàng cho dễ nhìn) — không đổi dữ liệu. */
   arrange?: <T extends { x: number; y: number }>(seats: T[]) => T[];
   /** Kéo ghế về đúng chỗ phòng 3D sẽ đặt (áp sát mép bàn) — gọi khi thả chuột, để 2D trùng 3D. */
@@ -41,6 +44,7 @@ const PLANS: Record<string, RoomPlan> = {
     snapSeats: snapIsrcSeats, extraSpots: isrcExtraSpots, addSeat: addIsrcSeat, capacity: ISRC_CAPACITY },
   a1: {
     aspect: A1_AREA.width / A1_AREA.length,
+    canLandscape: true,
     Backdrop: A1Plan2D,
     snapSeats: snapA1Seats,
     addSeat: addA1Seat,

@@ -133,7 +133,7 @@ export function RoomSeatLayoutModal({ open, room, onClose }: RoomSeatLayoutModal
       open={open}
       onCancel={onClose}
       footer={null}
-      width={1100}
+      width={1240}
       centered
       // Modal cao đúng bằng viewport (trừ lề), phần thân là flex column: trình thiết kế lấp đầy phần
       // còn lại và sơ đồ co theo chiều cao → không bao giờ phải cuộn trang để xem hết modal.

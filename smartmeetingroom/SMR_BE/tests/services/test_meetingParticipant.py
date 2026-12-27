@@ -370,3 +370,36 @@ def test_declining_does_not_overwrite_present_attendance(app):
     assert participant.attendance_status == TrangThaiDiemDanh.CO_MAT
     # Vẫn nằm trong danh sách vắng vì đã từ chối lời mời
     assert [p.id for p in list_absentees(meeting.id, member.id)] == [participant.id]
+
+
+def test_listing_people_and_seats_does_not_query_per_person(app):
+    """Số lượt hỏi CSDL không được tăng theo số người (45 người vào cùng lúc từng mất hơn một phút)."""
+    from sqlalchemy import event
+
+    from app.models import db
+    from app.models.MeetingParticipant import MeetingParticipant
+    from app.models.SeatingChart.seating_assignment import SeatingAssignment
+    from app.services.meetingParticipant import list_participants
+    from app.services.seatingChart import get_or_create_chart
+
+    secretary = create_user("thuky_dem@example.com")
+    chair = create_user("chutri_dem@example.com")
+    meeting_id = create_meeting(
+        {"tieu_de": "Đếm", "thoi_gian_bat_dau": "2026-08-20T09:00:00", "chu_tri_user_id": chair.id}, secretary.id
+    ).id
+    chart_id = get_or_create_chart(meeting_id).id
+
+    def count(extra):
+        for i in range(extra):
+            u = create_user(f"dem{extra}_{i}@example.com")
+            db.session.add(MeetingParticipant(meeting_id=meeting_id, user_id=u.id, roles=["THANH_VIEN"]))
+            db.session.add(SeatingAssignment(seating_chart_id=chart_id, user_id=u.id, vi_tri=f"{extra}-{i}"))
+        db.session.commit()
+        db.session.expunge_all()
+        seen = []
+        event.listen(db.engine, "before_cursor_execute", lambda *a: seen.append(a[2]))
+        [p.to_dict() for p in list_participants(meeting_id)]
+        get_or_create_chart(meeting_id).to_dict()
+        return len(seen)
+
+    assert count(2) == count(20)

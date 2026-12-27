@@ -1,3 +1,5 @@
+from sqlalchemy.orm import joinedload
+
 from app.helpers.errors import AppError, ErrorCode
 from app.models import db
 from app.models.Meeting import Meeting
@@ -63,7 +65,12 @@ def assert_role(meeting_id, user_id, allowed_roles):
 
 
 def list_participants(meeting_id):
-    return MeetingParticipant.query.filter_by(meeting_id=meeting_id).all()
+    # nạp kèm người + đơn vị: to_dict cần cả hai, để lười thì mỗi người thêm một lượt hỏi CSDL
+    return (
+        MeetingParticipant.query.filter_by(meeting_id=meeting_id)
+        .options(joinedload(MeetingParticipant.user).joinedload(User.don_vi))
+        .all()
+    )
 
 
 def list_participants_for_user(meeting_id, current_user_id):

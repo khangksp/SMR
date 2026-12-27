@@ -1,6 +1,7 @@
 import logging
 
 from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import selectinload
 
 from app.helpers.errors import AppError, ErrorCode
 from app.models import db
@@ -9,6 +10,7 @@ from app.models.MeetingParticipant import MeetingParticipant
 from app.models.Room import Room
 from app.models.SeatingChart.seating_assignment import SeatingAssignment
 from app.models.SeatingChart.seating_chart import SeatingChart
+from app.models.User import User
 from app.models.enums import HinhThucThamDu, TrangThaiCuocHop, TrangThaiDiemDanh, VaiTro
 from app.services.meeting import get_meeting_by_id
 from app.services.meetingParticipant import (
@@ -30,7 +32,11 @@ def get_or_create_chart_for_user(meeting_id, current_user_id):
 
 def get_or_create_chart(meeting_id):
     meeting = get_meeting_by_id(meeting_id)
-    chart = SeatingChart.query.filter_by(meeting_id=meeting_id).first()
+    chart = (
+        SeatingChart.query.filter_by(meeting_id=meeting_id)
+        .options(selectinload(SeatingChart.assignments).joinedload(SeatingAssignment.user).joinedload(User.don_vi))
+        .first()
+    )
     if chart:
         return chart
 

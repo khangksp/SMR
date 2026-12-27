@@ -228,3 +228,26 @@ def test_wrong_role_cannot_submit_for_review(app):
         assert False, "Chủ trì không được phép gửi tài liệu duyệt"
     except ValueError:
         pass
+
+
+def test_finalize_during_meeting_keeps_it_running(app):
+    """Duyệt thêm tài liệu lúc đang họp không được kéo cuộc họp về Đã lên lịch hay gửi lại thư mời."""
+    from app.models.Notification import Notification
+    from app.models.enums import LoaiThongBao, TrangThaiCuocHop
+    from tests.helpers import mark_in_progress
+
+    secretary = _register("thuky_danghop@example.com")
+    chair = _register("chutri_danghop@example.com")
+    meeting = create_meeting(
+        {"tieu_de": "Đang họp", "thoi_gian_bat_dau": "2026-08-20T09:00:00", "chu_tri_user_id": chair.id},
+        secretary.id,
+    )
+    mark_in_progress(meeting)
+
+    document = upload_document(meeting.id, {"tieu_de": "Phát sinh"}, FakeFile(), secretary.id)
+    submit_for_chair_review(meeting.id, document.id, secretary.id)
+    document = chair_review(meeting.id, document.id, chair.id, approved=True, skip_consultation=True)
+
+    assert document.trang_thai == TrangThaiTaiLieu.DA_CHOT
+    assert meeting.trang_thai == TrangThaiCuocHop.DANG_DIEN_RA
+    assert Notification.query.filter_by(meeting_id=meeting.id, loai=LoaiThongBao.THU_MOI).count() == 0

@@ -5,6 +5,7 @@ import type * as THREE from "three";
 import { type AttendeeMotion } from "../Attendee";
 import { Attendee } from "../AttendeeGltf";
 import type { PlacedSeat, RoomEntrance } from "../rooms/types";
+import { tabletKey } from "../WritingTablet";
 import { useEntrance } from "./entrance";
 import { buildNavGrid, findPath, isFree, nearestFree, type NavGrid } from "./navGrid";
 
@@ -14,7 +15,8 @@ import { buildNavGrid, findPath, isFree, nearestFree, type NavGrid } from "./nav
  * (y hệt tư thế lúc kết thúc nên không bị giật).
  *
  * Có `from` (người đang ngồi bị xếp sang ghế khác) thì bỏ đoạn ngoài cửa: bắt đầu ĐÚNG tư thế ngồi
- * ở ghế cũ, đứng dậy bước ra trước ghế, rồi mới đi sang ghế mới.
+ * ở ghế cũ, đứng dậy bước ra trước ghế, rồi mới đi sang ghế mới. Có thêm `leave` thì đi ngược ra cửa rồi khuất
+ * ngoài hành lang.
  */
 
 const SPEED = 1.15; // m/s
@@ -66,6 +68,7 @@ type Stage = "delay" | "rise" | "walk" | "turn" | "sit" | "done";
 export function WalkingAttendee({
   item,
   from,
+  leave = false,
   entrance,
   bounds,
   navKey,
@@ -76,6 +79,8 @@ export function WalkingAttendee({
   item: PlacedSeat;
   /** Ghế đang ngồi trước khi được xếp sang ghế mới; không có = người mới đi từ cửa vào. */
   from?: { x: number; z: number; rotationY: number };
+  /** Rời phòng: `from` là ghế đang ngồi, đi ra cửa chứ không ngồi lại nữa. */
+  leave?: boolean;
   entrance: RoomEntrance;
   bounds: Parameters<typeof buildNavGrid>[1];
   /** Đổi khi bố trí ghế đổi — để dựng lại lưới tìm đường. */
@@ -92,7 +97,8 @@ export function WalkingAttendee({
   const motion = useRef<AttendeeMotion>({ stand: 1, walk: 0, phase: 0 });
   const done = useRef(onDone);
   done.current = onDone;
-  const id = `walk-${item.seat.id}`;
+  const viaDoor = leave || !from;
+  const id = `${leave ? "leave" : "walk"}-${item.seat.id}`;
   const st = useRef({
     stage: "delay" as Stage,
     t: 0,
@@ -143,6 +149,18 @@ export function WalkingAttendee({
 
     const grid = gridFor(sceneRoot, navKey, bounds);
     const start = nearestFree(grid, inside[0], inside[1]) ?? inside;
+    if (leave && from && riseTo) {
+      const s = st.current;
+      const door = doorPoint(0, 0.9);
+      const path = findPath(grid, start, [nearestFree(grid, door[0], door[1]) ?? door]);
+      s.seg = 0;
+      s.route = [riseTo, ...(path ?? [start]), door, waitAt, spawn];
+      s.riseTo = riseTo;
+      s.x = from.x;
+      s.z = from.z;
+      s.heading = from.rotationY;
+      return;
+    }
     let goals = [at(0.1, 0.62), at(0.1, -0.62), at(-0.62, 0), at(-0.6, 0.45), at(-0.6, -0.45)].filter(
       (p) => isFree(grid, p[0], p[1]) && !grid.crossesWall(p[0], p[1], item.x, item.z),
     );
@@ -210,20 +228,22 @@ export function WalkingAttendee({
       const last = s.seg + 1 === s.route.length - 1;
 
       // Tới gần cửa thì giữ cửa mở; qua khỏi cửa ~1 m thì thả cho cửa tự đóng.
-      if (!from && !s.holdDoor && s.seg <= 1 && Math.hypot(s.route[1][0] - s.x, s.route[1][1] - s.z) < 1.2) {
+      const n = s.route.length;
+      const gate = leave ? n - 3 : 1; // chỗ dừng chờ cửa mở
+      if (viaDoor && !s.holdDoor && Math.abs(s.seg - gate + 0.5) < 1 && Math.hypot(s.route[gate][0] - s.x, s.route[gate][1] - s.z) < 1.2) {
         control?.hold(id);
         s.holdDoor = true;
       }
-      if (s.holdDoor && s.seg >= 3) {
+      if (s.holdDoor && s.seg >= (leave ? n - 2 : 3)) {
         control?.release(id);
         s.holdDoor = false;
       }
 
       // Đứng chờ trước cửa cho tới khi cửa mở đủ rộng
-      const waiting = !from && s.seg === 1 && (control?.openness ?? 1) < 0.7;
+      const waiting = viaDoor && s.seg === gate && (control?.openness ?? 1) < 0.7;
 
       let want = dist > 1e-3 ? headingOf(dx, dz) : s.heading;
-      if (last && dist < 0.45) want = item.rotationY; // sắp tới chỗ ngồi thì xoay dần vào bàn
+      if (last && !leave && dist < 0.45) want = item.rotationY; // sắp tới chỗ ngồi thì xoay dần vào bàn
       const err = wrapAngle(want - s.heading);
       s.heading += Math.sign(err) * Math.min(Math.abs(err), TURN_RATE * dt);
 
@@ -239,7 +259,10 @@ export function WalkingAttendee({
         m.phase += (step / STRIDE) * Math.PI * 2;
         if (dist - step < 1e-3) {
           s.seg += 1;
-          if (s.seg >= s.route.length - 1) s.stage = "turn";
+          if (s.seg >= n - 1) {
+            s.stage = leave ? "done" : "turn";
+            if (leave) done.current();
+          }
         }
       }
     } else if (s.stage === "turn") {
@@ -265,12 +288,12 @@ export function WalkingAttendee({
     g.position.set(s.x, 0, s.z);
     g.rotation.y = s.heading;
     // còn ở ngoài hành lang thì máy quay cứ nhìn vào cửa
-    if (!from && s.stage !== "done" && s.seg > 0) control?.walkers.set(id, [s.x, s.z]);
+    if (viaDoor && s.stage !== "done" && (leave || s.seg > 0)) control?.walkers.set(id, [s.x, s.z]);
   });
 
   return (
     <group ref={root} visible={false} userData={{ noNav: true }}>
-      <Attendee position={[0, 0, 0]} rotationY={0} seed={seed} motion={motion} />
+      <Attendee position={[0, 0, 0]} rotationY={0} seed={seed} motion={motion} tablet={from && tabletKey(from.x, from.z)} />
     </group>
   );
 }

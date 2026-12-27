@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { CloseOutlined } from "@ant-design/icons";
-import { Typography } from "antd";
+import { Grid, Typography } from "antd";
 
 import type { RoomPlan } from "@/features/room3d/plans";
 import { DEFAULT_TABLE, FIXTURE_LABEL, type TableGeometry } from "@/utils/seatLayout";
@@ -148,6 +148,10 @@ export function SeatingChartVisual({
   // Kéo fixture: nhớ offset từ điểm bấm tới góc trên-trái để không bị "nhảy" lúc bắt đầu kéo.
   const fixtureGrabRef = useRef<{ dx: number; dy: number; width: number; height: number } | null>(null);
 
+  // Khung hẹp (điện thoại, máy tính bảng) giữ dọc: xoay ngang thì ghế đè lên nhau.
+  const landscape = !!Grid.useBreakpoint().xl && !!plan?.canLandscape;
+  const aspect = plan ? (landscape ? 1 / plan.aspect : plan.aspect) : 1;
+
   const assignmentByLabel = new Map(assignments.map((a) => [a.vi_tri, a]));
   // Chế độ xem của phòng có mặt bằng: ghế xếp lại thẳng hàng cho dễ nhìn (chỉ hiển thị). Chế độ
   // thiết kế vẫn kéo-thả đúng vị trí thật (vị trí đó dựng cả phòng 3D).
@@ -159,14 +163,15 @@ export function SeatingChartVisual({
     : plan?.snapSeats && !dragTarget
       ? plan.snapSeats(seats)
       : seats;
+  // Xoay ngang thì ghế kề nhau theo chiều NGANG, hàng ghế sát tường khít hơn hàng ở bàn.
+  const extraSpots = landscape ? plan?.extraSpots?.(shownSeats) : undefined;
 
   const pointerToPercent = (e: React.PointerEvent) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return { x: 0, y: 0 };
-    return {
-      x: clamp(((e.clientX - rect.left) / rect.width) * 100, 0, 100),
-      y: clamp(((e.clientY - rect.top) / rect.height) * 100, 0, 100),
-    };
+    const u = clamp(((e.clientX - rect.left) / rect.width) * 100, 0, 100);
+    const v = clamp(((e.clientY - rect.top) / rect.height) * 100, 0, 100);
+    return landscape ? { x: v, y: 100 - u } : { x: u, y: v };
   };
 
   const handleSeatPointerDown = (seatId: string) => (e: React.PointerEvent<HTMLDivElement>) => {
@@ -312,7 +317,7 @@ export function SeatingChartVisual({
     );
   };
 
-  const renderSeat = (seat: Seat) => {
+  const renderSeat = (seat: Seat, index: number) => {
     const assignment = assignmentByLabel.get(seat.label);
     const isMine = !!assignment && assignment.user_id === currentUserId;
     const clickable =
@@ -328,6 +333,9 @@ export function SeatingChartVisual({
     const background = isMine ? "#f6ffed" : assignment ? (lockedByOther ? "#f5f5f5" : "#e6f4ff") : "#fff";
     const borderColor = isMine ? "#95de64" : assignment ? (lockedByOther ? "#d9d9d9" : "#91caff") : "#d9d9d9";
     const nameColor = isMine ? "#389e0d" : assignment ? (lockedByOther ? "#8c8c8c" : "#1677ff") : "#999";
+    const fullName = assignment ? (assignment.user?.ho_va_ten ?? `User #${assignment.user_id}`) : "";
+    // Xoay ngang ô hẹp: hiện tên đệm + tên gọi, họ tên đầy đủ nằm ở chú thích khi rê chuột
+    const shownName = landscape ? fullName.trim().split(/\s+/).slice(-2).join(" ") : fullName;
     return (
       <div
         key={seat.id}
@@ -360,18 +368,18 @@ export function SeatingChartVisual({
         }
         style={{
           position: "absolute",
-          left: `${seat.x}%`,
-          top: `${seat.y}%`,
+          left: `${landscape ? 100 - seat.y : seat.x}%`,
+          top: `${landscape ? seat.x : seat.y}%`,
           transform: "translate(-50%, -50%)",
           // Ô ghế nhỏ gọn (trước đây 76–110px, padding 6/8 → 19 ghế của phòng A1 trên khung 420px
           // dính/đè lên nhau). Chiều cao khung giờ theo tỉ lệ khung hình (xem canvas bên dưới) nên
           // ghế xếp dọc 2 bên bàn có đủ chỗ.
           // Chế độ thiết kế: ô ghế cố định 56×34, chỉ nhãn — mọi ghế cùng cỡ nên xếp theo lưới nhìn
           // ngay ngắn; chế độ xem mới hiện thêm tên người ngồi.
-          minWidth: editable ? 56 : 60,
-          maxWidth: 92,
+          minWidth: landscape ? "4.8%" : editable ? 56 : 60,
+          maxWidth: landscape ? (extraSpots?.[index] ? "5.4%" : "7.2%") : 92,
           height: editable ? 34 : undefined,
-          padding: editable ? "0 6px" : "3px 6px",
+          padding: landscape ? (editable ? "0 2px" : "3px 2px") : editable ? "0 6px" : "3px 6px",
           display: editable ? "flex" : undefined,
           alignItems: editable ? "center" : undefined,
           justifyContent: editable ? "center" : undefined,
@@ -417,18 +425,22 @@ export function SeatingChartVisual({
             <CloseOutlined style={{ fontSize: 9 }} />
           </button>
         )}
-        <div style={{ fontWeight: 600, fontSize: 12, whiteSpace: "nowrap" }}>{seat.label}</div>
+        <div style={{ fontWeight: 600, fontSize: extraSpots?.[index] ? 11 : 12, whiteSpace: "nowrap" }}>{seat.label}</div>
         {!editable && (
           <div
+            title={fullName || undefined}
             style={{
               fontSize: 11,
               color: nameColor,
-              whiteSpace: "nowrap",
               overflow: "hidden",
               textOverflow: "ellipsis",
+              // Xoay ngang: ô hẹp nhưng còn chỗ phía dưới nên tên được xuống hàng thứ hai
+              ...(landscape
+                ? { display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: 2 }
+                : { whiteSpace: "nowrap" }),
             }}
           >
-            {isMine ? "Bạn" : assignment ? (assignment.user?.ho_va_ten ?? `User #${assignment.user_id}`) : "Trống"}
+            {isMine ? "Bạn" : assignment ? shownName : "Trống"}
           </div>
         )}
       </div>
@@ -446,7 +458,15 @@ export function SeatingChartVisual({
         // Cao theo tỉ lệ khung hình thay vì cố định 420px: khung càng rộng thì càng cao, ghế xếp
         // dọc 2 bên bàn (toạ độ %) có khoảng cách tương xứng, không đè nhau trên màn desktop.
         ...(plan
-          ? fitHeight
+          ? landscape
+            ? {
+                aspectRatio: `${aspect}`,
+                // Trong modal: 230px là phần tiêu đề, thanh nút và ghi chú quanh sơ đồ
+                maxWidth: fitHeight ? `calc((100dvh - 230px) * ${aspect})` : 780,
+                flex: "0 0 auto",
+                margin: "0 auto",
+              }
+            : fitHeight
             ? { height: "100%", minHeight: 0, aspectRatio: `${plan.aspect}`, maxWidth: "100%", margin: "0 auto" }
             : { aspectRatio: `${plan.aspect}`, maxWidth: `${Math.round(720 * plan.aspect)}px`, margin: "0 auto" }
           : fitHeight
@@ -475,7 +495,7 @@ export function SeatingChartVisual({
         }),
       }}
     >
-      {plan && <plan.Backdrop seats={shownSeats} schematic={schematic} gridStep={snapOn ? gridStep : undefined} />}
+      {plan && <plan.Backdrop seats={shownSeats} schematic={schematic} gridStep={snapOn ? gridStep : undefined} landscape={landscape} />}
       {!plan && (
       <div
         onPointerDown={handleTablePointerDown}

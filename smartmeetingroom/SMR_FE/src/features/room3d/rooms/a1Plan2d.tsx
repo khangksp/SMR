@@ -29,11 +29,26 @@ function ringPath(r: number, frontZ: number, backZ: number) {
   return `M ${-r} ${frontZ} L ${-r} ${backZ} A ${r} ${r} 0 0 0 ${r} ${backZ} L ${r} ${frontZ} A ${r} ${r} 0 0 0 ${-r} ${frontZ} Z`;
 }
 
-function Label({ x, z, text, color, size = 0.2 }: { x: number; z: number; text: string; color: string; size?: number }) {
+function Label({
+  x,
+  z,
+  text,
+  color,
+  size = 0.2,
+  turn = 0,
+}: {
+  x: number;
+  z: number;
+  text: string;
+  color: string;
+  size?: number;
+  turn?: number;
+}) {
   return (
     <text
       x={x}
       y={z}
+      transform={turn ? `rotate(${turn} ${x} ${z})` : undefined}
       fontSize={size}
       fill={color}
       fontWeight={700}
@@ -46,7 +61,16 @@ function Label({ x, z, text, color, size = 0.2 }: { x: number; z: number; text: 
   );
 }
 
-export function A1Plan2D({ seats, gridStep }: { seats: { x: number; y: number }[]; schematic?: boolean; gridStep?: number }) {
+export function A1Plan2D({
+  seats,
+  gridStep,
+  landscape,
+}: {
+  seats: { x: number; y: number }[];
+  schematic?: boolean;
+  gridStep?: number;
+  landscape?: boolean;
+}) {
   const extra = a1ExtraSpots(seats);
   const fp = footprintFromSeats(
     seats.filter((_, i) => !extra[i]).map((s) => ({ x: (s.x / 100 - 0.5) * AW, z: (s.y / 100 - 0.5) * AL + OZ })),
@@ -54,11 +78,12 @@ export function A1Plan2D({ seats, gridStep }: { seats: { x: number; y: number }[
 
   return (
     <svg
-      viewBox={`${X0} ${Z0} ${AW} ${AL}`}
+      viewBox={landscape ? `${-(Z0 + AL)} ${X0} ${AL} ${AW}` : `${X0} ${Z0} ${AW} ${AL}`}
       preserveAspectRatio="none"
       style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
       aria-hidden
     >
+      <g transform={landscape ? "rotate(90)" : undefined}>
       <rect x={X0} y={Z0} width={AW} height={AL} rx={0.25} fill={C.floor} stroke={C.border} strokeWidth={0.05} />
       {!!gridStep &&
         Array.from({ length: Math.floor(100 / gridStep) + 1 }, (_, k) => {
@@ -96,13 +121,14 @@ export function A1Plan2D({ seats, gridStep }: { seats: { x: number; y: number }[
             stroke={C.woodEdge}
             strokeWidth={0.04}
           />
-          <Label x={0} z={(fp.frontArcZ + fp.backArcZ) / 2} text="BÀN HỌP" color="#a16207" size={0.22} />
+          <Label x={0} z={(fp.frontArcZ + fp.backArcZ) / 2} text="BÀN HỌP" color="#a16207" size={0.22} turn={landscape ? -90 : 0} />
         </g>
       )}
 
       {/* Màn hình đầu phòng: vẽ sau bàn để đầu bàn không che chữ */}
       <rect x={-1.5} y={Z0 + 0.08} width={3} height={BAR} rx={0.05} fill={C.screen} />
       <Label x={0} z={Z0 + 0.08 + BAR / 2} text="MÀN HÌNH" color="#fff" size={0.16} />
+      </g>
     </svg>
   );
 }

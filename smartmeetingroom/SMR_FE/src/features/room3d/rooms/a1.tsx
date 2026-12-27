@@ -10,10 +10,11 @@ import {
 } from "../Furniture";
 import { A1_SCREEN, FRONT_UNIT_Z, MAIN_DOOR_X, RoomShell, TECH_CHAIR } from "../RoomShell";
 import { LAYOUT_AREA, PALETTE, ROOM } from "../roomSpec";
+import { TABLET_EDGE, TABLET_FRONT, WritingTablet, tabletKey } from "../WritingTablet";
 import { REACH, TABLE_SURFACE_Y, type TableFootprint } from "../tableGeometry";
 
 import { A1_SIDE_CHAIRS } from "./a1Layout";
-import type { RoomScene } from "./types";
+import type { PlacedSeat, RoomScene } from "./types";
 
 /**
  * Phòng họp A1 — gói lại cảnh đã dựng sẵn (ảnh gốc ở `PhongHopA1/`) theo hợp đồng `RoomScene`.
@@ -43,7 +44,7 @@ function A1Lights() {
   );
 }
 
-function A1Decor({ footprint }: { footprint: TableFootprint }) {
+function A1Decor({ footprint, items }: { footprint: TableFootprint; items: PlacedSeat[] }) {
   // Bục phát biểu đặt ở TRỌNG TÂM của 3 mốc: mặt màn hình, đầu bàn họp phía màn hình, và chỗ ngồi
   // của bên kỹ thuật — tính từ hình học thật nên bàn hay tủ có đổi thì bục tự dời theo.
   const tableFrontZ = footprint.frontArcZ - footprint.halfWidth;
@@ -69,7 +70,12 @@ function A1Decor({ footprint }: { footprint: TableFootprint }) {
 
       {/* Hàng ghế xanh dọc CẢ HAI tường — ghế thêm trên sơ đồ ngồi đúng vào những ghế này */}
       {A1_SIDE_CHAIRS.map((c) => (
-        <ObserverChair key={`${c.x}|${c.z}`} position={[c.x, 0, c.z]} rotationY={c.rotationY} />
+        <ObserverChair
+          key={`${c.x}|${c.z}`}
+          position={[c.x, 0, c.z]}
+          rotationY={c.rotationY}
+          tablet={!items.some((i) => i.extra && i.x === c.x && i.z === c.z)}
+        />
       ))}
     </>
   );
@@ -78,6 +84,8 @@ function A1Decor({ footprint }: { footprint: TableFootprint }) {
 /** Chỗ đặt sấp tài liệu trước mặt người ngồi: trên mặt bàn, cách ghế 0,55 m (mép bàn ở 0,42 m — xem REACH). */
 /** Mép bàn cách ghế REACH (ghế xếp lùi khỏi mép bàn đúng khoảng này — tableGeometry.ts). */
 const A1_DESK = { y: TABLE_SURFACE_Y, z: -0.55, edge: REACH };
+/** Người ngồi ghế thêm: giấy nằm trên bàn viết đã kéo ra trước mặt. */
+const A1_TABLET = { y: TABLET_FRONT.y, z: TABLET_FRONT.z, edge: TABLET_EDGE };
 
 export const a1Scene: RoomScene = {
   key: "a1",
@@ -98,6 +106,7 @@ export const a1Scene: RoomScene = {
   Seat: ({ item, seatColor }) => (
     <>
       {/* Ghế thêm (hàng xanh): ghế đã dựng sẵn trong Decor, không có micro bàn và biển tên */}
+      {item.extra && <WritingTablet x={item.x} z={item.z} rotationY={item.rotationY} open={item.present} />}
       {!item.extra && (
         <Chair
           position={[item.x, 0, item.z]}
@@ -115,7 +124,8 @@ export const a1Scene: RoomScene = {
           handRaised={item.handRaised}
           userId={item.assignment?.user_id}
           docCount={item.docCount}
-          desk={item.extra ? undefined : A1_DESK}
+          desk={item.extra ? A1_TABLET : A1_DESK}
+          tablet={item.extra ? tabletKey(item.x, item.z) : undefined}
           seed={String(item.assignment?.user_id ?? item.seat.id)}
         />
       )}

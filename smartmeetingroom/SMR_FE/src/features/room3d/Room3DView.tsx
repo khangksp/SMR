@@ -10,6 +10,7 @@ import type { SeatingAssignment } from "@/types";
 
 import { EntranceControl, EntranceProvider } from "./arrival/entrance";
 import { FovRig, fitLens, LiveVideoPlane, useStreamImage } from "./LiveCamera";
+import { tabletKey, tabletProgress } from "./WritingTablet";
 import { NavGridWarmup, WalkingAttendee } from "./arrival/WalkingAttendee";
 import { getRoomPlan } from "./plans";
 import { a1Scene } from "./rooms/a1";
@@ -269,8 +270,11 @@ export function Room3DView({
   // Người ĐANG NGỒI mà bị xếp sang ghế khác thì không ra cửa vào lại: đứng dậy tại ghế cũ, đi sang
   // ghế mới rồi ngồi xuống (`from` = ghế cũ).
   const entranceControl = useMemo(() => new EntranceControl(), []);
-  const seenRef = useRef<{ present: Map<string, boolean>; seatOf: Map<number, SeatSpot> } | null>(null);
+  const seenRef = useRef<{ present: Map<string, boolean>; seatOf: Map<number, SeatSpot>; sitting: PlacedSeat[] } | null>(null);
   const [arrivals, setArrivals] = useState<Arrival[]>([]);
+  /** Người đang ngồi mà không còn chỗ nào (báo vắng → máy chủ trả ghế trước, danh sách có mặt tới sau): đứng dậy
+   *  ở ghế đang ngồi, đi ra cửa. */
+  const [leavers, setLeavers] = useState<PlacedSeat[]>([]);
   useEffect(() => {
     if (!placed || !presentUserIds || !scene.entrance) return;
     const prev = seenRef.current;
@@ -289,7 +293,12 @@ export function Room3DView({
         fresh.push({ seatId: it.seat.id, from: old && old.seatId !== it.seat.id ? old : undefined });
       }
     }
-    seenRef.current = { present, seatOf };
+    const gone = (prev?.sitting ?? []).filter((it) => !seatOf.has(it.assignment!.user_id));
+    seenRef.current = { present, seatOf, sitting: placed.items.filter((it) => it.present) };
+    setLeavers((l) => {
+      const stay = l.filter((it) => !seatOf.has(it.assignment!.user_id)); // vào lại thì thôi đi ra
+      return gone.length || stay.length !== l.length ? [...stay, ...gone] : l;
+    });
     if (fresh.length) {
       setArrivals((a) => [...a.filter((x) => !fresh.some((f) => f.seatId === x.seatId)), ...fresh]);
     }
@@ -671,7 +680,8 @@ export function Room3DView({
                 return arrivals.map(({ seatId, from }) => {
                   const it = items.find((i) => i.seat.id === seatId && i.present);
                   if (!it) return null;
-                  const delay = from ? 0.1 : 0.3 + queued++ * 1.6;
+                  // ghế cũ có bàn viết thì đẩy bàn ra xong mới đứng dậy
+                  const delay = from ? (tabletProgress(tabletKey(from.x, from.z)) ? 1.7 : 0.1) : 0.3 + queued++ * 1.6;
                   return (
                     <WalkingAttendee
                       key={`${seatId}|${it.assignment?.user_id ?? ""}|${from?.seatId ?? "door"}`}
@@ -687,6 +697,21 @@ export function Room3DView({
                   );
                 });
               })()}
+            {scene.entrance &&
+              leavers.map((it, i) => (
+                <WalkingAttendee
+                  key={`leave|${it.seat.id}|${it.assignment!.user_id}`}
+                  item={it}
+                  from={it}
+                  leave
+                  entrance={scene.entrance!}
+                  bounds={navBounds}
+                  navKey={navKey}
+                  delay={(tabletProgress(tabletKey(it.x, it.z)) === undefined ? 0.1 : 1.7) + i * 1.6}
+                  seed={String(it.assignment!.user_id)}
+                  onDone={() => setLeavers((l) => l.filter((x) => x !== it))}
+                />
+              ))}
             </EntranceProvider>
             </group>
 

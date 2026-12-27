@@ -154,6 +154,13 @@ def send_invitation_to_user(meeting_id, user_id):
 
 def maybe_send_invitations_after_document_finalized(meeting_id):
     """Theo mục 4.1.3: khi TOÀN BỘ tài liệu của cuộc họp đã được chốt thì tự động gửi thư mời."""
+    meeting = db.session.get(Meeting, meeting_id)
+    # Duyệt thêm tài liệu lúc đang họp / đã họp xong: gửi thư mời nữa là cuộc họp bị kéo về Đã lên lịch.
+    if not meeting or meeting.trang_thai not in (
+        TrangThaiCuocHop.DANG_CHUAN_BI_TAI_LIEU,
+        TrangThaiCuocHop.DA_LEN_LICH,
+    ):
+        return
     documents = Document.query.filter_by(meeting_id=meeting_id).all()
     if not documents:
         return

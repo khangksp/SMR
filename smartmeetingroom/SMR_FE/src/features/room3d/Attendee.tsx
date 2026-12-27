@@ -1,8 +1,11 @@
 import { useFrame } from "@react-three/fiber";
-import { type MutableRefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MutableRefObject, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
+import { useBatchedMeshes } from "./batching";
 import { sceneIsTalking, sceneReaderOf, sceneSpeakerAt } from "./readingStore";
+import { rideTablet, tabletGrip, tabletHand, tabletProgress, tabletSwing } from "./WritingTablet";
 import { PALETTE } from "./roomSpec";
 
 /**
@@ -357,11 +360,14 @@ function rng(seed: string) {
 }
 
 /** Mặt bàn trước người ngồi (hệ toạ độ của người, mặt hướng −Z): `y` độ cao mặt bàn, `z` chỗ đặt sấp giấy,
- *  `edge` khoảng cách từ tâm ghế tới mép bàn. */
+ *  `edge` khoảng cách từ tâm ghế tới mép bàn. `x` có khi sấp giấy nằm hẳn BÊN PHẢI người ngồi → chỉ tay
+ *  phải với lấy, tay trái đỡ khi giấy đã về
+ *  trước mặt. */
 export interface DeskSpot {
   y: number;
   z: number;
   edge: number;
+  x?: number;
 }
 
 /**
@@ -387,18 +393,27 @@ export class ActState {
   reach = 0;
   /** 0..1 — đang hạ tài liệu xuống nhìn quanh phòng. */
   peek = 0;
+  /** 0..1 — tay phải đang kéo / đẩy bàn viết của ghế (WritingTablet); `pullSide` = phần bàn còn ở bên hông. */
+  pull = 0;
+  pullSide = 0;
   /** Lật trang: +1 tới, −1 lui, lúc bắt đầu lật (giây). */
   flipDir = 0;
   flipAt = -10;
   private lastPage = 0;
   /** 0..1 — mức hai bàn tay bám theo tập giấy (IK): 0 = tư thế thường, 1 = nắm đúng hai góc mép dưới. */
   ik = 0;
+  /** Như `ik`, riêng tay trái — khác `ik` khi sấp giấy nằm bên hông phải. */
+  ikLeft = 0;
   /** Tư thế tập giấy đang cầm + chỗ đặt lòng bàn tay (phải, trái) — hệ toạ độ người ngồi, tính mỗi khung hình. */
   readonly docPos = new THREE.Vector3();
   readonly docQuat = new THREE.Quaternion();
   readonly grip = [new THREE.Vector3(), new THREE.Vector3()];
   /** Khối dựng tập giấy đang cầm + tờ đang lật (DeskDocs gắn vào) — đặt tư thế ngay sau khi tính dáng tay. */
-  readonly docs: { held: THREE.Object3D | null; leaf: THREE.Object3D | null } = { held: null, leaf: null };
+  readonly docs: { root: THREE.Object3D | null; held: THREE.Object3D | null; leaf: THREE.Object3D | null } = {
+    root: null,
+    held: null,
+    leaf: null,
+  };
   lean = 0;
   yaw = 0;
   pitch = 0;
@@ -464,9 +479,12 @@ export class ActState {
       this.lastPage = 0;
     }
     const holding = h * (1 - this.peek);
+    // với sang bên hông phải (giấy cạnh bàn phím, bàn viết của ghế)
+    const paperAside = this.desk?.x != null;
+    const toSide = Math.max(paperAside ? this.reach : 0, this.pull * this.pullSide);
     this.lean = ease(
       this.lean,
-      (speaking ? 0.07 : handRaised ? 0.05 : 0.04 * holding) + 0.22 * this.reach,
+      (speaking ? 0.07 : handRaised ? 0.05 : 0.04 * holding) + (paperAside ? 0.08 : 0.22) * this.reach + 0.08 * this.pull,
       4,
     );
 
@@ -543,7 +561,13 @@ export class ActState {
       bodyYaw *= 1 - r;
       pitch = pitch * (1 - r) + r * (0.32 + 0.03 * Math.sin(t * 0.7 + this.phase));
     }
-    pitch += 0.3 * this.reach;
+    pitch += 0.3 * Math.max(this.reach, this.pull);
+    if (toSide > 0) {
+      // giấy ở bên hông phải: ngoái đầu, hơi vặn người sang đó khi lấy / đặt
+      yaw = THREE.MathUtils.lerp(yaw, -0.75, toSide);
+      spineYaw = THREE.MathUtils.lerp(spineYaw, -0.22, toSide);
+      bodyYaw *= 1 - toSide;
+    }
     this.yaw = ease(this.yaw, yaw, 3);
     this.pitch = ease(this.pitch, pitch, 5);
     // đầu quay trước, thân theo sau, cả người xoay trên ghế chậm nhất
@@ -570,14 +594,14 @@ export function applyMotion(refs: RigRefs, m: AttendeeMotion, a?: ActState) {
   const breathe = a ? 0.012 * Math.sin(a.t * 1.45 + a.phase) : 0;
   // Đang lấy / cầm / đặt tài liệu: hai bàn tay bám đúng điểm nắm trên tập giấy (IK trong hệ toạ độ thân trên,
   // nên cần góc nghiêng người của khung hình này trước khi tính tay).
-  const grab = (a?.ik ?? 0) * sit;
+  const grabs = [(a?.ik ?? 0) * sit, (a?.ikLeft ?? 0) * sit];
   // Quay người nhìn người nói: hai cẳng tay đang khoanh hờ trước bụng sẽ chìa ra ngoài mép bàn, treo lơ lửng →
   // xoay càng nhiều càng ĐẶT HAI BÀN TAY LÊN MẶT BÀN, trượt theo người một nửa góc xoay (bàn không xoay theo ghế).
   // Không có bàn (đang đi vào phòng) thì úp lên đùi.
   const turnYaw = a ? swivel + a.spineYaw * sit : 0;
   const lapK = THREE.MathUtils.clamp((Math.abs(swivel) + Math.abs(turnYaw - swivel) - 0.12) / 0.33, 0, 1);
-  const lap = lapK * lapK * (3 - 2 * lapK) * sit * (1 - grab);
-  if (a && (grab > 0.001 || lap > 0.001)) {
+  const lap = lapK * lapK * (3 - 2 * lapK) * sit;
+  if (a && (grabs[0] > 0.001 || lap > 0.001)) {
     spineInv.setFromEuler(spineEuler.set(-(a.lean * sit + breathe), a.spineYaw * sit, 0)).invert();
     spineP.set(SPINE_PIVOT[0], SPINE_PIVOT[1], SPINE_PIVOT[2]);
   }
@@ -614,13 +638,13 @@ export function applyMotion(refs: RigRefs, m: AttendeeMotion, a?: ActState) {
       outB.slerp(tmp3, raise);
     }
     // Đặt tay lên mặt bàn (hoặc đùi) khi đang quay người (tay phải đang giơ xin phát biểu thì để yên)
-    const lw = i === 0 ? lap * (1 - raise) : lap;
+    const lw = lap * (1 - grabs[i]) * (i === 0 ? 1 - raise : 1);
     if (a && lw > 0.001) {
       restGoal(i, a.desk, swivel, bodyY, turnYaw);
       reachHand(i, ikGoal, lw, a.desk ? TABLE_ARC : 0);
     }
     // Cầm tài liệu (tay phải đang giơ xin phát biểu thì chỉ tay trái cầm)
-    const gw = i === 0 ? grab * (1 - raise) : grab;
+    const gw = i === 0 ? grabs[0] * (1 - raise) : grabs[1];
     if (a && gw > 0.001) {
       ikGoal.copy(a.grip[i]);
       ikGoal.y -= bodyY;
@@ -825,7 +849,7 @@ function pageTexture(): THREE.Texture | null {
 
 type DocMats = {
   stack: THREE.Material;
-  faces: THREE.Material[];
+  page: THREE.Material;
   leaf: THREE.Material;
   clip: THREE.Material;
   wire: THREE.Material;
@@ -834,13 +858,9 @@ let docMats: DocMats | null = null;
 function docMaterials(): DocMats {
   if (!docMats) {
     const tex = pageTexture();
-    const paper = new THREE.MeshStandardMaterial({ color: "#f5f1e6", roughness: 0.92 });
-    const page = new THREE.MeshStandardMaterial({ color: "#ffffff", map: tex, roughness: 0.9 });
     docMats = {
-      // màu từng xấp đặt qua instanceColor (trắng ngà / kem / xám nhạt xen kẽ)
-      stack: new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.92 }),
-      // thứ tự mặt của BoxGeometry: +X, −X, +Y (mặt trên có chữ), −Y, +Z, −Z
-      faces: [paper, paper, page, paper, paper, paper],
+      stack: new THREE.MeshStandardMaterial({ color: "#ffffff", vertexColors: true, roughness: 0.92 }),
+      page: new THREE.MeshStandardMaterial({ color: "#ffffff", map: tex, roughness: 0.9 }),
       leaf: new THREE.MeshStandardMaterial({ color: "#ffffff", map: tex, roughness: 0.9, side: THREE.DoubleSide }),
       clip: new THREE.MeshStandardMaterial({ color: "#1f2328", roughness: 0.45, metalness: 0.3 }),
       wire: new THREE.MeshStandardMaterial({ color: "#c9ced6", roughness: 0.3, metalness: 0.85 }),
@@ -858,6 +878,38 @@ const LEAF_PLANE = () =>
     return g;
   });
 const STACK_TINTS = ["#f3ecdc", "#fdfbf5", "#ebe7dd"];
+/** Tập giấy: chỉ mặt trên có chữ, năm mặt còn lại lấy màu lề giấy trong cùng ảnh → một vật liệu, vẽ chung được. */
+const SHEET = () =>
+  cached("doc-sheet", () => {
+    const g = new THREE.BufferGeometry().copy(new THREE.BoxGeometry(1, 1, 1));
+    g.clearGroups();
+    const uv = g.attributes.uv;
+    const normal = g.attributes.normal;
+    for (let i = 0; i < uv.count; i++) if (normal.getY(i) < 0.5) uv.setXY(i, 0.02, 0.02);
+    return g;
+  });
+/** `sets` xấp nằm yên chồng lệch nhau một chút, màu xen kẽ — một khối dùng chung cho cả phòng. */
+const STACK = (sets: number) =>
+  cached(`doc-stack|${sets}`, () => {
+    const rnd = rng(`desk-stack-${sets + 1}`);
+    const o = new THREE.Object3D();
+    const c = new THREE.Color();
+    return mergeGeometries(
+      Array.from({ length: sets }, (_, i) => {
+        o.position.set((rnd() - 0.5) * 0.014, (i + 0.5) * SET_T, (rnd() - 0.5) * 0.012);
+        o.rotation.set(0, (rnd() - 0.5) * 0.12, 0);
+        o.scale.set(SHEET_W, SET_T * 0.97, SHEET_L);
+        o.updateMatrix();
+        const g = new THREE.BoxGeometry(1, 1, 1).applyMatrix4(o.matrix);
+        c.set(STACK_TINTS[i % STACK_TINTS.length]);
+        g.setAttribute(
+          "color",
+          new THREE.Float32BufferAttribute(Array.from({ length: g.attributes.position.count }, () => [c.r, c.g, c.b]).flat(), 3),
+        );
+        return g;
+      }),
+    );
+  });
 
 /** Số xấp trong sấp giấy: mỗi tài liệu (và tờ chương trình họp) một xấp, tối đa MAX_SETS. */
 const docSets = (count: number) => Math.max(1, Math.min(MAX_SETS, Math.round(count)));
@@ -873,7 +925,7 @@ const _docEuler = new THREE.Euler();
  * Lấy lên: nhấc khỏi sấp trước rồi mới đưa về phía người; đặt xuống thì ngược lại (đưa ra trên sấp rồi hạ).
  * Bàn tay bám vào tập giấy từ lúc với tới (IK tăng dần trong 30% đầu quãng) cho tới lúc đặt xuống xong.
  */
-function placeHeldDoc(a: ActState, desk: { y: number; z: number }, count: number) {
+function placeHeldDoc(a: ActState, desk: DeskSpot, count: number) {
   const lerp = THREE.MathUtils.lerp;
   const h = THREE.MathUtils.clamp(a.read, 0, 1);
   const pk = a.peek;
@@ -884,16 +936,18 @@ function placeHeldDoc(a: ActState, desk: { y: number; z: number }, count: number
   const up = 1 - (1 - h) * (1 - h);
   const over = h * h;
   const sy = desk.y + (docSets(count) - 1) * SET_T + SET_T / 2;
-  a.docPos.set(lerp(STACK_X, 0, over), lerp(sy, ty, up) + 0.03 * Math.sin(Math.PI * h), lerp(desk.z, tz, over));
+  a.docPos.set(lerp(desk.x ?? STACK_X, 0, over), lerp(sy, ty, up) + 0.03 * Math.sin(Math.PI * h), lerp(desk.z, tz, over));
   a.docQuat.setFromEuler(_docEuler.set(tilt * h, STACK_YAW * (1 - over), 0, "YXZ"));
   RIG.forEach((r, i) => {
     a.grip[i]
-      .set(r.s * (SHEET_W / 2 - GRIP_IN), GRIP_LIFT * (1 - h), SHEET_L / 2 + GRIP_OUT)
+      .set(r.s * (SHEET_W / 2 - GRIP_IN), GRIP_LIFT * (1 - h), (SHEET_L / 2 + GRIP_OUT) * (desk.x == null ? 1 : over))
       .applyQuaternion(a.docQuat)
       .add(a.docPos);
   });
   const k = THREE.MathUtils.clamp(a.hold / 0.3, 0, 1);
   a.ik = k * k * (3 - 2 * k);
+  // giấy ở bên hông phải: tay trái với qua bụng không tới → đợi giấy về gần trước mặt mới đỡ
+  a.ikLeft = desk.x == null ? a.ik : THREE.MathUtils.smoothstep(h, 0.45, 0.95);
 }
 
 /** Đặt tập giấy đang cầm theo tư thế đã tính + tờ đang lật quanh cái kẹp (tới = bật lên vòng qua kẹp ra sau;
@@ -923,42 +977,29 @@ function poseDocs(a: ActState) {
  * "nhìn quanh" thì hạ thấp xuống; đóng thì đưa ra lại và đặt xuống đúng chỗ cũ trên sấp. Đặt trong hệ toạ độ
  * của người ngồi (mặt hướng −Z); hệ toạ độ của tờ giấy: X ngang, Y vuông góc mặt giấy, mép có kẹp ở −Z.
  */
-export function DeskDocs({ act, count, desk }: { act: ActState; count: number; desk: { y: number; z: number } }) {
+export function DeskDocs({ act, count, desk }: { act: ActState; count: number; desk: DeskSpot }) {
   const M = docMaterials();
   const n = docSets(count);
   const below = n - 1; // các xấp nằm yên dưới xấp được cầm lên
-  const stack = useRef<THREE.InstancedMesh>(null);
-
-  useLayoutEffect(() => {
-    const m = stack.current;
-    if (!m) return;
-    const rnd = rng(`desk-stack-${n}`);
-    const o = new THREE.Object3D();
-    const c = new THREE.Color();
-    for (let i = 0; i < below; i++) {
-      o.position.set((rnd() - 0.5) * 0.014, (i + 0.5) * SET_T, (rnd() - 0.5) * 0.012);
-      o.rotation.set(0, (rnd() - 0.5) * 0.12, 0);
-      o.scale.set(SHEET_W, SET_T * 0.97, SHEET_L);
-      o.updateMatrix();
-      m.setMatrixAt(i, o.matrix);
-      m.setColorAt(i, c.set(STACK_TINTS[i % STACK_TINTS.length]));
-    }
-    m.count = below;
-    m.instanceMatrix.needsUpdate = true;
-    if (m.instanceColor) m.instanceColor.needsUpdate = true;
-  }, [n, below]);
+  const root = useRef<THREE.Group>(null);
+  useBatchedMeshes(root, below);
 
   return (
-    <>
-      <group position={[STACK_X, desk.y, desk.z]} rotation={[0, STACK_YAW, 0]}>
-        {below > 0 && <instancedMesh ref={stack} args={[UNIT_BOX(), M.stack, MAX_SETS]} castShadow receiveShadow />}
+    <group
+      ref={(g) => {
+        root.current = g;
+        act.docs.root = g;
+      }}
+    >
+      <group position={[desk.x ?? STACK_X, desk.y, desk.z]} rotation={[0, STACK_YAW, 0]}>
+        {below > 0 && <mesh geometry={STACK(below)} material={M.stack} castShadow receiveShadow />}
       </group>
       <group
         ref={(g) => {
           act.docs.held = g;
         }}
       >
-        <mesh geometry={UNIT_BOX()} material={M.faces} scale={[SHEET_W, SET_T, SHEET_L]} castShadow receiveShadow />
+        <mesh geometry={SHEET()} material={M.page} scale={[SHEET_W, SET_T, SHEET_L]} castShadow receiveShadow />
         {/* kẹp giấy đen ôm mép trên, càng thép gập ra sau */}
         <mesh geometry={UNIT_BOX()} material={M.clip} position={[0, 0, -SHEET_L / 2 + CLIP_BITE / 2]} scale={[0.05, SET_T + 0.008, CLIP_BITE + 0.004]} />
         <mesh
@@ -978,7 +1019,7 @@ export function DeskDocs({ act, count, desk }: { act: ActState; count: number; d
           <mesh geometry={LEAF_PLANE()} material={M.leaf} />
         </group>
       </group>
-    </>
+    </group>
   );
 }
 
@@ -1665,6 +1706,8 @@ export interface AttendeeProps {
   /** Mặt bàn trước người ngồi (hệ toạ độ của người, mặt hướng −Z). Không có (người đang đi vào phòng) thì không
    *  có sấp giấy, xoay người thì tay úp lên đùi. */
   desk?: DeskSpot;
+  /** Ghế có bàn viết kéo được (khoá `tabletKey`): giấy đi theo bàn, bàn đang chạy thì tay phải kéo / đẩy. */
+  tablet?: string;
   /** Khoá để bốc màu vest + cà vạt (mã ghế hoặc id người). Cùng khoá thì trong một phiên luôn ra một bộ. */
   seed?: string;
   /** Có thì người cử động theo trạng thái này mỗi khung hình; không có thì ngồi yên. */
@@ -1675,7 +1718,12 @@ export interface AttendeeProps {
 export function useAttendeeActs(rig: () => RigRefs, p: AttendeeProps) {
   const [act] = useState(() => new ActState(p.seed ?? ""));
   useFrame((_, dt) => {
+    const tab = tabletProgress(p.tablet);
     const docs = !!p.desk && (p.docCount ?? 0) > 0;
+    const ready = tab === undefined || tab >= 1; // bàn viết kéo ra xong mới cầm giấy
+    act.pull = tab === undefined ? 0 : tabletHand(tab);
+    act.pullSide = tab === undefined ? 0 : 1 - tabletSwing(tab);
+    if (tab !== undefined && act.docs.root) rideTablet(act.docs.root, tab);
     const live = p.userId != null ? sceneReaderOf(p.userId) : undefined;
     const reading = p.userId != null ? !!live : !!p.reading;
     const peek = p.userId != null ? !!live?.peek : !!p.readPeek;
@@ -1684,9 +1732,14 @@ export function useAttendeeActs(rig: () => RigRefs, p: AttendeeProps) {
     const speaking = !!p.speaking || sceneIsTalking(p.userId);
     const lookAt = p.lookAt !== undefined ? p.lookAt : speaking ? null : sceneSpeakerAt();
     act.desk = p.desk ?? null;
-    act.step(dt, speaking, !!p.handRaised, lookAt, p.position, p.rotationY, reading && docs, peek, page);
+    act.step(dt, speaking, !!p.handRaised, lookAt, p.position, p.rotationY, reading && docs && ready, peek, page);
     if (p.desk && docs) placeHeldDoc(act, p.desk, p.docCount ?? 0);
-    else act.ik = 0;
+    else act.ik = act.ikLeft = 0;
+    if (act.pull > 0) {
+      act.ik = act.pull;
+      act.ikLeft = 0;
+      tabletGrip(tab!, act.grip[0]);
+    }
     applyMotion(rig(), p.motion?.current ?? SEATED, act);
     if (docs) poseDocs(act);
   });

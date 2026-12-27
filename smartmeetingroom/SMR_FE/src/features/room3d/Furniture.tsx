@@ -2,6 +2,7 @@ import { useMemo, useRef } from "react";
 import * as THREE from "three";
 
 import { useBatchedMeshes } from "./batching";
+import { ParkedTablet } from "./WritingTablet";
 import { PALETTE } from "./roomSpec";
 import {
   ringGeometry,
@@ -590,9 +591,11 @@ export function FlowerBasket({ position }: { position: [number, number, number] 
 export function ObserverChair({
   position,
   rotationY,
+  tablet,
 }: {
   position: [number, number, number];
   rotationY: number;
+  tablet: boolean;
 }) {
   return (
     <group position={position} rotation={[0, rotationY, 0]}>
@@ -612,11 +615,8 @@ export function ObserverChair({
           <meshStandardMaterial color={PALETTE.observerFrame} roughness={0.5} metalness={0.4} />
         </mesh>
       ))}
-      {/* Bàn viết gập */}
-      <mesh position={[0.32, 0.62, -0.06]} rotation={[0, 0.12, 0]}>
-        <boxGeometry args={[0.3, 0.025, 0.32]} />
-        <meshStandardMaterial color="#1f2125" roughness={0.7} />
-      </mesh>
+      {/* Bàn viết (ghế có trong sơ đồ thì Seat tự vẽ bàn kéo ra / đẩy vào được) */}
+      {tablet && <ParkedTablet />}
       <mesh position={[0.24, 0.53, -0.06]}>
         <boxGeometry args={[0.04, 0.2, 0.04]} />
         <meshStandardMaterial color={PALETTE.observerFrame} roughness={0.5} metalness={0.4} />
