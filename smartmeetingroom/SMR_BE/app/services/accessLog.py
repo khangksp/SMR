@@ -142,7 +142,11 @@ def page_key(path):
 
 # ---------------- Đang trực tuyến (bộ nhớ) ----------------
 
+# Ai giữ khoá này còn phải truy vấn CSDL. Người chờ khoá mà vẫn ôm kết nối thì cả phòng cùng vào họp sẽ hết kết nối và
+# treo 30 giây, nên trước mỗi lần chờ phải trả kết nối đang giữ; chỉ đọc bộ nhớ thì chép dict ra, không chờ khoá này.
 _lock = threading.RLock()
+# Số liệu API: mọi yêu cầu đều ghi lúc còn giữ kết nối CSDL → khoá riêng, trong khoá không được đụng tới CSDL.
+_metrics_lock = threading.Lock()
 # sid → {user_id, session_id, client, thiet_bi, trinh_duyet, he_dieu_hanh, ip, tu_luc, trang, trang_luc, hien, hoat_dong}
 _presence: dict[str, dict] = {}
 # session_id → (đường dẫn đã ghi cuối, lúc ghi, lúc ghi last_seen cuối)
@@ -179,6 +183,7 @@ def on_connect(sid, user_id, auth):
     ip = client_ip()
     info = describe_client(auth, ua)
     now = _utcnow()
+    db.session.rollback()  # trả kết nối CSDL trước khi chờ khoá, xem _lock
     with _lock:
         _close_dangling()
         same = lambda p: p["user_id"] == user_id and p["client"] == info["client"] and p["ua"] == ua  # noqa: E731
@@ -223,6 +228,7 @@ def on_presence(sid, data):
     """Web/app báo đang ở trang nào, tab có đang hiện không. Đổi trang → thêm một lượt xem."""
     data = data if isinstance(data, dict) else {}
     now = _utcnow()
+    db.session.rollback()  # trả kết nối CSDL trước khi chờ khoá, xem _lock
     with _lock:
         p = _presence.get(sid)
         if not p:
@@ -254,6 +260,7 @@ def on_presence(sid, data):
 def on_disconnect(sid):
     """Đóng tab / mất mạng: tab cuối cùng của phiên đóng thì chốt giờ kết thúc (vào lại trong GOP_PHIEN sẽ mở lại)."""
     now = _utcnow()
+    db.session.rollback()  # trả kết nối CSDL trước khi chờ khoá, xem _lock
     with _lock:
         p = _presence.pop(sid, None)
         if not p:
@@ -269,16 +276,14 @@ def on_disconnect(sid):
 
 
 def _live_session_ids():
-    with _lock:
-        return {p["session_id"] for p in _presence.values()}
+    return {p["session_id"] for p in list(_presence.values())}
 
 
 def online_users():
     """Ai đang trực tuyến: gộp các kết nối theo người (một người mở web + app là 2 kết nối)."""
     from app.models.Meeting import Meeting
 
-    with _lock:
-        conns = [dict(p) for p in _presence.values()]
+    conns = [dict(p) for p in list(_presence.values())]
     by_user: dict[int, list] = {}
     for c in conns:
         by_user.setdefault(c["user_id"], []).append(c)
@@ -335,8 +340,7 @@ def online_users():
 
 
 def online_user_ids():
-    with _lock:
-        return {p["user_id"] for p in _presence.values()}
+    return {p["user_id"] for p in list(_presence.values())}
 
 
 # ---------------- Đăng nhập ----------------
@@ -411,7 +415,7 @@ def _after_metrics(resp):
         status = resp.status_code
         minute = int(time.time() // 60)
         label = _route_label()
-        with _lock:
+        with _metrics_lock:
             m = _metrics
             m["tong"] += 1
             if 400 <= status < 500:
@@ -481,7 +485,7 @@ def _storage():
 
 def server_stats():
     now_min = int(time.time() // 60)
-    with _lock:
+    with _metrics_lock:
         m = _metrics
         per_min = dict(m["theo_phut"])
         apis = {k: list(v) for k, v in m["theo_api"].items()}
@@ -500,8 +504,7 @@ def server_stats():
         reverse=True,
     )[:8]
     busy = sorted(({"api": k, "so": v[0], "loi": v[1], "tb_ms": round(v[2] / v[0])} for k, v in apis.items()), key=lambda x: x["so"], reverse=True)[:8]
-    with _lock:
-        sockets = len(_presence)
+    sockets = len(_presence)
     return {
         "khoi_dong_luc": _iso(_STARTED),
         "tong_yeu_cau": tong,

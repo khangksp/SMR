@@ -56,14 +56,15 @@ FIELDS = {
     "digest_min_events": ("int", lambda: Config.SECURITY_DIGEST_MIN_EVENTS, 1, 100000, "Thư cảnh báo",
                           "Chỉ gửi tóm tắt khi có IP bị chặn hoặc từ chừng này dấu hiệu"),
     # Giới hạn tần suất ở nginx
-    "rate_api_per_sec": ("int", lambda: 50, 1, 1000, "Giới hạn tần suất", "API: số yêu cầu mỗi giây / IP"),
-    "burst_api": ("int", lambda: 300, 1, 10000, "Giới hạn tần suất", "API: cho dồn tối đa"),
-    "rate_web_per_sec": ("int", lambda: 50, 1, 1000, "Giới hạn tần suất", "Trang web: số yêu cầu mỗi giây / IP"),
-    "burst_web": ("int", lambda: 200, 1, 10000, "Giới hạn tần suất", "Trang web: cho dồn tối đa"),
-    "rate_auth_per_min": ("int", lambda: 10, 1, 600, "Giới hạn tần suất",
+    # Cả phòng họp chung một wifi là chung một IP: mức dưới đây đủ cho 45 người cùng mở trang, đăng nhập, vào họp
+    "rate_api_per_sec": ("int", lambda: 200, 1, 1000, "Giới hạn tần suất", "API: số yêu cầu mỗi giây / IP"),
+    "burst_api": ("int", lambda: 1500, 1, 10000, "Giới hạn tần suất", "API: cho dồn tối đa"),
+    "rate_web_per_sec": ("int", lambda: 200, 1, 1000, "Giới hạn tần suất", "Trang web: số yêu cầu mỗi giây / IP"),
+    "burst_web": ("int", lambda: 1500, 1, 10000, "Giới hạn tần suất", "Trang web: cho dồn tối đa"),
+    "rate_auth_per_min": ("int", lambda: 60, 1, 600, "Giới hạn tần suất",
                           "Đăng nhập, gia hạn phiên, mời người dùng: số lần mỗi phút / IP"),
-    "burst_auth": ("int", lambda: 20, 1, 1000, "Giới hạn tần suất", "Đăng nhập…: cho dồn tối đa"),
-    "conn_per_ip": ("int", lambda: 200, 10, 100000, "Giới hạn tần suất", "Số kết nối cùng lúc tối đa / IP"),
+    "burst_auth": ("int", lambda: 150, 1, 1000, "Giới hạn tần suất", "Đăng nhập…: cho dồn tối đa"),
+    "conn_per_ip": ("int", lambda: 1000, 10, 100000, "Giới hạn tần suất", "Số kết nối cùng lúc tối đa / IP"),
     # Sao lưu + nhật ký máy chủ web
     "backup_enabled": ("bool", lambda: True, None, None, "Sao lưu", "Tự sao lưu CSDL mỗi đêm"),
     "backup_hour": ("int", lambda: Config.BACKUP_HOUR, 0, 23, "Sao lưu", "Giờ sao lưu"),

@@ -132,8 +132,8 @@ def test_sync_writes_gateway_and_backup_files(client, admin, dirs, monkeypatch):
     monkeypatch.setattr(Config, "SECURITY_WHITELIST", "10.1.0.0/16")
     assert opsFiles.sync_all() == []
     gw = dirs["gateway"]
-    assert "zone=smr_api:20m  rate=50r/s;" in (gw / "zones.conf").read_text(encoding="utf-8")
-    assert "limit_conn smr_conn 200;" in (gw / "limit_conn.conf").read_text(encoding="utf-8")
+    assert "zone=smr_api:20m  rate=200r/s;" in (gw / "zones.conf").read_text(encoding="utf-8")
+    assert "limit_conn smr_conn 1000;" in (gw / "limit_conn.conf").read_text(encoding="utf-8")
     assert "10.1.0.0/16 1;" in (gw / "whitelist.conf").read_text(encoding="utf-8")
     version = (gw / ".version").read_text().strip()
 

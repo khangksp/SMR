@@ -1,4 +1,7 @@
 import logging
+import threading
+import time
+from collections import defaultdict
 
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import selectinload
@@ -23,6 +26,10 @@ from app.services.meetingParticipant import (
 logger = logging.getLogger(__name__)
 
 CHAIR_SEAT_LABEL = "Chủ trì"
+
+# shortcut: khoá trong một tiến trình (máy chủ chạy 1 worker), đổi sang khoá Redis nếu chạy nhiều worker
+_seat_locks = defaultdict(threading.Lock)
+_seat_synced_from = {}  # cuộc họp → lúc BẮT ĐẦU của lượt xếp ghế thành công gần nhất
 
 
 def get_or_create_chart_for_user(meeting_id, current_user_id):
@@ -249,14 +256,24 @@ def sync_auto_seats(meeting_id):
 
 
 def _sync_auto_seats_retrying(meeting_id, attempts=3):
-    """Hai người điểm danh cùng lúc có thể cùng nhắm một ghế trống; DB chặn người sau thì xếp lại ghế khác."""
-    for left in range(attempts - 1, -1, -1):
-        try:
-            return sync_auto_seats(meeting_id)
-        except (IntegrityError, OperationalError):  # OperationalError: MySQL báo khoá chéo (deadlock)
-            db.session.rollback()
-            if not left:
-                raise
+    """Nhiều người điểm danh cùng lúc thì xếp ghế lần lượt từng lượt; ai đang chờ mà một lượt bắt đầu sau khi họ
+    tới đã xếp xong (tức đã gồm cả họ) thì khỏi làm lại. Vẫn thử lại khi đụng người đang tự chọn ghế: DB chặn người
+    sau thì xếp lại ghế khác. Chỉ gọi khi mọi thay đổi trước đó đã commit."""
+    db.session.rollback()  # trả kết nối trước khi chờ (không giữ hết pool), và đọc dữ liệu mới nhất khi tới lượt
+    arrived = time.monotonic()
+    with _seat_locks[meeting_id]:
+        if _seat_synced_from.get(meeting_id, 0) > arrived:
+            return False
+        started = time.monotonic()
+        for left in range(attempts - 1, -1, -1):
+            try:
+                changed = sync_auto_seats(meeting_id)
+                _seat_synced_from[meeting_id] = started
+                return changed
+            except (IntegrityError, OperationalError):  # OperationalError: MySQL báo khoá chéo (deadlock)
+                db.session.rollback()
+                if not left:
+                    raise
 
 
 def sync_auto_seats_and_notify(meeting_id):

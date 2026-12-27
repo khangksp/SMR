@@ -48,7 +48,8 @@ def google_login_route():
     body = request.get_json(silent=True) or {}
     try:
         # Đứng sau proxy/tunnel nên IP thật nằm ở header; header này giả được, nhưng vẫn đủ chặn dò quét ồ ạt.
-        check_rate(f"login:{client_ip()}", 30, 300)
+        # Cả phòng họp chung một wifi là chung một IP; chỉ đăng nhập bằng Google nên không có mật khẩu để dò.
+        check_rate(f"login:{client_ip()}", 150, 300)
     except Exception as e:
         # bị chặn vì thử quá nhiều — không ghi nhật ký đăng nhập (kẻ dò quét sẽ làm đầy bảng)
         return apiHelper.error_response(e, 429)

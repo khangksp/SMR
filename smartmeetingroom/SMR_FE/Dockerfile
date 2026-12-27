@@ -20,6 +20,8 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
     VITE_ICE_SERVERS=$VITE_ICE_SERVERS
 
 RUN npm run build
+# Nén sẵn để nginx gửi thẳng (gzip_static trong nginx.conf), máy chủ khỏi nén lại mỗi lượt tải
+RUN find dist -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.css' -o -name '*.html' -o -name '*.svg' -o -name '*.json' -o -name '*.wasm' -o -name '*.glb' \) -exec gzip -9 -k {} +
 
 FROM nginx:1.27-alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf

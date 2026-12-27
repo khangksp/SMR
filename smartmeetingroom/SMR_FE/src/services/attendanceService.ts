@@ -1,4 +1,4 @@
-import { downloadFile, request } from "@/api/client";
+import { ApiClientError, downloadFile, request } from "@/api/client";
 import type { AttendanceStats, HinhThucThamDu, Meeting, MeetingParticipant, TrangThaiDiemDanh } from "@/types";
 
 export const attendanceService = {
@@ -16,11 +16,21 @@ export const attendanceService = {
   },
 
   /** Gọi khi mở tab "Trong cuộc họp": BE tự điểm danh trực tuyến nếu người này đủ điều kiện. */
-  autoCheckInOnline(meetingId: number) {
-    return request<{ result: string; participant: MeetingParticipant }>({
-      method: "POST",
-      url: `/meetings/${meetingId}/attendance/auto-online`,
-    });
+  async autoCheckInOnline(meetingId: number) {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await request<{ result: string; participant: MeetingParticipant }>({
+          method: "POST",
+          url: `/meetings/${meetingId}/attendance/auto-online`,
+        });
+      } catch (err) {
+        // Cả phòng vào cùng lúc thì máy chủ có thể tạm từ chối (429) hoặc quá tải: thử lại, giãn cách ngẫu nhiên
+        const status = err instanceof ApiClientError ? err.status : 0;
+        const temporary = status === 0 || status === 429 || status >= 500;
+        if (!temporary || attempt >= 5) throw err;
+        await new Promise((resolve) => setTimeout(resolve, attempt * (1000 + Math.random() * 2000)));
+      }
+    }
   },
 
   setForParticipant(meetingId: number, participantId: number, status: TrangThaiDiemDanh) {

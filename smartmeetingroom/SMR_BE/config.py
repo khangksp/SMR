@@ -64,6 +64,13 @@ class Config:
         f"mysql+pymysql://{DB_USER}:{DB_PASSWORD}@{DB_HOST}:{DB_PORT}/{DB_NAME}",
     )
     SQLALCHEMY_TRACK_MODIFICATIONS = False
+    # Mặc định chỉ 15 kết nối, cả phòng họp cùng vào là phải xếp hàng. Thay kết nối cũ mỗi 30 phút để không dùng phải
+    # kết nối MySQL đã tự đóng sau thời gian dài không ai dùng.
+    SQLALCHEMY_ENGINE_OPTIONS = (
+        {"pool_size": 10, "max_overflow": 20, "pool_recycle": 1800}
+        if SQLALCHEMY_DATABASE_URI.startswith("mysql")
+        else {}
+    )
 
     # JWT — access token ngắn (mặc định 30 phút) + refresh token dài (mặc định 30 ngày, xoay vòng mỗi
     # lần dùng, thu hồi được khi logout — xem services/auth.py). Client (web/mobile) tự gọi

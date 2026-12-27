@@ -278,8 +278,9 @@ def test_security_headers_present(client):
 
 
 def test_google_login_is_throttled_per_ip(client):
-    codes = [client.post("/api/v1/auth/google", json={}, headers={"CF-Connecting-IP": "203.0.113.9"}).status_code for _ in range(32)]
-    assert codes[0] == 400 and 429 in codes[30:]
+    codes = [client.post("/api/v1/auth/google", json={}, headers={"CF-Connecting-IP": "203.0.113.9"}).status_code for _ in range(152)]
+    # cả phòng 45 người chung một wifi (chung một IP) đăng nhập cùng lúc thì không ai bị chặn
+    assert 429 not in codes[:45] and codes[0] == 400 and codes[-1] == 429
 
 
 def test_outsider_cannot_inject_webrtc_signals_into_a_meeting(app, client, make_user):

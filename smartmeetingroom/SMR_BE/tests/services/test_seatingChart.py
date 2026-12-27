@@ -180,3 +180,43 @@ def test_member_self_registers_seat_like_cinema(app):
     # thư ký vẫn gán được cho người khác
     by_secretary = assign_seat(meeting.id, {"user_id": member2.id, "vi_tri": "A3"}, secretary.id)
     assert by_secretary.user_id == member2.id
+
+
+def test_auto_seating_takes_turns_when_many_people_arrive_together(app, monkeypatch):
+    """Nhiều người được quét QR / vào họp cùng lúc: xếp ghế không chồng lượt, gộp lượt chờ, và không sót ai."""
+    import threading
+    import time
+
+    from app.services import seatingChart
+
+    arrived, seated, running, overlaps, runs = [], set(), [], [], []
+
+    def slow_sync(meeting_id):
+        if running:
+            overlaps.append(meeting_id)
+        running.append(1)
+        now_present = list(arrived)
+        time.sleep(0.05)
+        seated.update(now_present)
+        running.pop()
+        runs.append(1)
+        return True
+
+    monkeypatch.setattr(seatingChart, "sync_auto_seats", slow_sync)
+    missed = []
+
+    def arrive(person):
+        with app.app_context():
+            time.sleep(person * 0.01)
+            arrived.append(person)
+            seatingChart._sync_auto_seats_retrying(987654)
+            if person not in seated:  # người quét QR phải thấy ghế ngay khi có phản hồi
+                missed.append(person)
+
+    threads = [threading.Thread(target=arrive, args=(i,)) for i in range(20)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=10)
+    assert seated == set(range(20)) and not missed and not overlaps
+    assert len(runs) < 20

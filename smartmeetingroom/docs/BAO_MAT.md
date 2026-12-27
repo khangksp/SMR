@@ -31,7 +31,7 @@ Chỉ còn ba việc làm ngoài trang: đặt khoá bí mật và địa chỉ 
 
 | Quy tắc | Trạng thái | Cách làm |
 |---|---|---|
-| Giới hạn số yêu cầu theo IP, chặt hơn ở đăng nhập | Đã làm | Mặc định: API 50/giây (dồn 300), trang web 50/giây (dồn 200), đăng nhập / gia hạn phiên / đăng xuất / mời người dùng 10/phút (dồn 20), 200 kết nối mỗi IP. Vượt → 429. Đổi trong `opsSettings.py` (mục "Giới hạn tần suất"). Hệ thống chỉ đăng nhập bằng Google nên không có đăng ký, quên mật khẩu, đổi mật khẩu. |
+| Giới hạn số yêu cầu theo IP, chặt hơn ở đăng nhập | Đã làm | Mặc định: API 200/giây (dồn 1500), trang web 200/giây (dồn 1500), đăng nhập / gia hạn phiên / đăng xuất / mời người dùng 60/phút (dồn 150), 1000 kết nối mỗi IP (cả phòng họp 45 người chung một wifi là chung một IP). Vượt → 429. Đổi trong `opsSettings.py` (mục "Giới hạn tần suất"). Hệ thống chỉ đăng nhập bằng Google nên không có đăng ký, quên mật khẩu, đổi mật khẩu. |
 | Miễn giới hạn cho IP dùng chung của trường | Khi triển khai | Thêm IP Internet của trường vào `SECURITY_WHITELIST` trong `SMR_BE/.env` (áp cho cả nginx lẫn backend). `gateway/smr/whitelist.conf` chỉ giữ IP cố định của máy chủ và mạng Docker. |
 | http → https, HSTS, ẩn phiên bản | Đã làm (https: khi triển khai) | `server_tokens off`. HSTS tự gửi khi trang chạy bằng https. Bản https: `gateway/nginx.https.conf.example` (chuyển 80 → 443). |
 | Header bảo mật + CSP | Đã làm | `gateway/smr/security_headers.conf`: X-Frame-Options, X-Content-Type-Options, Referrer-Policy, Permissions-Policy (micro/camera/chia sẻ màn hình chỉ cho trang mình), CSP (chỉ mã của trang + nút đăng nhập Google). |
