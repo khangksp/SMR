@@ -117,6 +117,7 @@ def tep_env(out):
         "JWT_SECRET_KEY": bi_mat["JWT_SECRET_KEY"],
         "GOOGLE_CLIENT_ID": out["google_client_id"],
         "ROOM_ADMIN_EMAILS": out["room_admin_emails"],
+        "SECURITY_ALERT_EMAILS": out["room_admin_emails"],  # thư báo khi tự chặn IP, thao tác nhạy cảm
         "CORS_ORIGINS": ",".join(web),
         "S3_BUCKET": out["kho_tep"],
         "S3_REGION": REGION,
