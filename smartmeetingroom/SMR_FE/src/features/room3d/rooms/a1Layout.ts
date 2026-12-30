@@ -1,6 +1,14 @@
-import { type ExtraSpot, extraLabel, extraSpotsOf, firstFreeSpot } from "../extraSeats";
+import {
+  type ExtraSpot,
+  type PlanSeatPoint,
+  extraLabel,
+  extraSpotsOf,
+  firstFreeSpot,
+  pulledSpots,
+  tableFootprint,
+} from "../extraSeats";
 import { LAYOUT_AREA, ROOM } from "../roomSpec";
-import { REACH, footprintFromSeats, sideSeatMask, snapToTable } from "../seatRing";
+import { REACH, type TableFootprint, footprintFromSeats, sideSeatMask, snapToTable } from "../seatRing";
 
 /**
  * Sắp ghế cho PHÒNG A1 trên sơ đồ 2D theo đúng luật dựng phòng 3D (bàn vòng suy ra từ ghế, ghế áp
@@ -11,7 +19,9 @@ import { REACH, footprintFromSeats, sideSeatMask, snapToTable } from "../seatRin
  * thêm còn rơi vào một vòng tròn cố định quanh tâm khung, có khi làm cả bàn 3D phình ra.
  */
 
-type SeatLike = { id: string; label: string; x: number; y: number };
+/** `pulled` / `fromSpot`: ghế người họp kéo từ hàng ghế xanh lên bàn (xem extraSeats.ts::PlanSeatPoint). */
+type SeatLike = { id: string; label: string; x: number; y: number; pulled?: boolean; fromSpot?: number };
+type PctSeat = { x: number; y: number; pulled?: boolean; fromSpot?: number };
 
 const { width: AW, length: AL, offsetZ: OZ } = LAYOUT_AREA;
 
@@ -26,7 +36,12 @@ export const A1_ROW_BOTTOM = 77.5;
 /** Nửa bề ngang bàn khi chưa có ghế nào để suy ra (ứng với 2 dãy ở 22,5% và 77,5%). */
 const DEFAULT_HALF_WIDTH = (0.5 - 0.225) * AW - REACH;
 
-const toWorld = (s: { x: number; y: number }) => ({ x: (s.x / 100 - 0.5) * AW, z: (s.y / 100 - 0.5) * AL + OZ });
+const toWorld = (s: PctSeat): PlanSeatPoint => ({
+  x: (s.x / 100 - 0.5) * AW,
+  z: (s.y / 100 - 0.5) * AL + OZ,
+  pulled: s.pulled,
+  fromSpot: s.fromSpot,
+});
 const toPct = (x: number, z: number) => ({ x: (x / AW + 0.5) * 100, y: ((z - OZ) / AL + 0.5) * 100 });
 const round1 = (v: number) => Math.round(v * 10) / 10;
 
@@ -42,13 +57,20 @@ export const A1_SIDE_CHAIRS: ExtraSpot[] = Array.from({ length: 26 }, (_, i) => 
 const EXTRA = { spots: A1_SIDE_CHAIRS, tableMax: A1_TABLE_SEATS, reach: 0.9 };
 export const A1_CAPACITY = A1_TABLE_SEATS + A1_SIDE_CHAIRS.length;
 
-export const a1ExtraSpots = (seats: { x: number; y: number }[]) => extraSpotsOf(seats.map(toWorld), EXTRA);
+export const a1ExtraSpots = (seats: PctSeat[]) => extraSpotsOf(seats.map(toWorld), EXTRA);
+/** Ghế xanh nào đã bị mang lên bàn trong sơ đồ này (chỉ số trong `A1_SIDE_CHAIRS`). */
+export const a1PulledSpots = (seats: PctSeat[]) => pulledSpots(seats.map(toWorld));
+/** Bàn chính (mét) — cùng cách tính với phòng 3D. */
+export function a1TableFootprint(seats: PctSeat[]): TableFootprint | null {
+  const world = seats.map(toWorld);
+  return tableFootprint(world, extraSpotsOf(world, EXTRA));
+}
 
 /** Toạ độ % sau khi áp ghế vào mép bàn (hoặc vào ghế xanh) — đúng chỗ phòng 3D sẽ đặt ghế. */
 export function snapA1Seats<T extends SeatLike>(seats: T[]): T[] {
   const world = seats.map(toWorld);
   const extra = extraSpotsOf(world, EXTRA);
-  const fp = footprintFromSeats(world.filter((_, i) => !extra[i]));
+  const fp = tableFootprint(world, extra);
   return seats.map((s, i) => {
     const p = extra[i]?.plan ?? (fp ? snapToTable(world[i], fp) : world[i]);
     const pct = toPct(p.x, p.z);
@@ -144,7 +166,8 @@ export function addA1Seat<T extends SeatLike>(seats: T[], id: string): (T | Seat
   const snapped = snapA1Seats(seats);
   const extra = a1ExtraSpots(snapped);
   const table = snapped.filter((_, i) => !extra[i]);
-  if (table.length >= A1_TABLE_SEATS) {
+  // Ghế kéo thêm lên bàn không tính vào 19 chỗ cố định: tổng số chỗ của phòng vẫn là A1_CAPACITY
+  if (table.filter((s) => !s.pulled).length >= A1_TABLE_SEATS) {
     const spot = firstFreeSpot(snapped.map(toWorld), EXTRA);
     if (!spot) return seats;
     const p = toPct(spot.plan.x, spot.plan.z);
@@ -176,7 +199,11 @@ export function fitA1SeatsToCount<T extends SeatLike>(
   newId: () => string,
 ): (T | SeatLike)[] {
   let next: (T | SeatLike)[] = snapA1Seats(seats);
-  while (next.length < Math.min(target, A1_CAPACITY)) next = addA1Seat(next, newId());
+  while (next.length < Math.min(target, A1_CAPACITY)) {
+    const grown = addA1Seat(next, newId());
+    if (grown.length === next.length) break; // hết chỗ thật sự
+    next = grown;
+  }
   while (next.length > target) {
     const extra = a1ExtraSpots(next);
     const victim = next.findLastIndex((s, i) => extra[i] && !isTaken(s.label));
@@ -184,4 +211,144 @@ export function fitA1SeatsToCount<T extends SeatLike>(
     next = next.filter((_, i) => i !== victim);
   }
   return next;
+}
+
+/** Hai người ngồi cạnh nhau ở bàn phải cách nhau ít nhất chừng này (mét) — như bước ghế hẹp nhất. */
+const A1_MIN_GAP = (A1_MIN_STEP / 100) * AL - 0.02;
+
+/**
+ * Vòng chỗ ngồi quanh bàn (đường đi qua tâm các ghế, cách mép bàn đúng REACH), trải phẳng theo độ dài:
+ * cạnh phải (đầu màn hình → cuối) → cung cuối → cạnh trái (cuối → đầu) → cung đầu.
+ */
+function seatTrack(fp: TableFootprint) {
+  const r = fp.halfWidth + REACH;
+  const side = fp.backArcZ - fp.frontArcZ;
+  const arc = Math.PI * r;
+  const total = 2 * side + 2 * arc;
+  const at = (s: number): { x: number; z: number } => {
+    let t = ((s % total) + total) % total;
+    if (t <= side) return { x: r, z: fp.frontArcZ + t };
+    t -= side;
+    if (t <= arc) {
+      const a = t / r;
+      return { x: r * Math.cos(a), z: fp.backArcZ + r * Math.sin(a) };
+    }
+    t -= arc;
+    if (t <= side) return { x: -r, z: fp.backArcZ - t };
+    t -= side;
+    const a = Math.PI + t / r;
+    return { x: r * Math.cos(a), z: fp.frontArcZ + r * Math.sin(a) };
+  };
+  const of = (p: { x: number; z: number }): number => {
+    if (p.z > fp.backArcZ + 1e-6) {
+      const a = Math.atan2(p.z - fp.backArcZ, p.x);
+      return side + Math.max(0, Math.min(Math.PI, a)) * r;
+    }
+    if (p.z < fp.frontArcZ - 1e-6) {
+      let a = Math.atan2(p.z - fp.frontArcZ, p.x); // (-π, 0)
+      if (a > 0) a = -a;
+      return 2 * side + arc + (a + Math.PI) * r;
+    }
+    return p.x >= 0 ? p.z - fp.frontArcZ : side + arc + (fp.backArcZ - p.z);
+  };
+  return { at, of, total };
+}
+
+/** Các ghế ở cạnh thẳng cùng bên với ghế `i` (kể cả nó), từ phía màn hình xuống. Ghế ở đầu bàn tròn: rỗng. */
+function sideRow(seats: SeatLike[], i: number): number[] {
+  const fp = a1TableFootprint(seats);
+  if (!fp) return [];
+  const extra = a1ExtraSpots(seats);
+  const world = seats.map(toWorld);
+  const onSide = (k: number) =>
+    !extra[k] && Math.abs(Math.abs(world[k].x) - fp.halfWidth - REACH) < 0.02 && world[k].x * world[i].x > 0;
+  if (!onSide(i)) return [];
+  return seats.map((_, k) => k).filter(onSide).sort((a, b) => seats[a].y - seats[b].y || a - b);
+}
+
+const isEven = (ys: number[]) =>
+  ys.length > 2 && ys.every((y, k) => k === 0 || Math.abs(y - ys[k - 1] - (ys[ys.length - 1] - ys[0]) / (ys.length - 1)) < 0.3);
+
+/** Xếp đều các ghế trong `order` giữa ghế đầu và ghế cuối (hai ghế này đứng yên). */
+function spreadRow<T extends SeatLike>(seats: T[], order: number[]): T[] {
+  if (order.length < 3) return seats;
+  const first = seats[order[0]].y;
+  const step = (seats[order[order.length - 1]].y - first) / (order.length - 1);
+  const x = seats[order[0]].x;
+  const out = [...seats];
+  order.slice(1, -1).forEach((k, n) => (out[k] = { ...seats[k], x, y: round1(first + (n + 1) * step) }));
+  return out;
+}
+
+/**
+ * Thả 1 ghế sau khi kéo trong sơ đồ CỦA MỘT CUỘC HỌP (hoặc sơ đồ mặc định của phòng).
+ *
+ * - Kéo ghế xanh lên gần bàn: ghế đó ngồi ở bàn (`pulled`), kể cả khi bàn đã đủ 19 chỗ. Chiếc ghế xanh
+ *   nó vốn ngồi (`fromSpot`) coi như đã được mang lên — trong phòng 3D chỗ đó trống, không ai được xếp vào.
+ * - Kéo ghế đó về lại sát tường: thôi `pulled`, ngồi vào ghế xanh gần nhất còn trống.
+ * - Ghế áp vào mép bàn ngay chỗ thả. Thả vào giữa dãy đang kín thì chen vào đó: hai ghế đầu dãy đứng yên,
+ *   các ghế ở giữa dồn đều lại; rút ghế ra thì dãy giãn đều như cũ. Dãy hết chỗ chen (hoặc thả ở đầu bàn)
+ *   thì trượt dọc mép bàn tới chỗ trống gần nhất. Bàn không đổi cỡ.
+ *
+ * `before`: sơ đồ ngay trước khi kéo. Người ngồi đi theo ghế vì gán ghế theo NHÃN ghế, nhãn không đổi.
+ */
+export function dropA1Seat<T extends SeatLike>(seats: T[], movedId: string, before: T[]): T[] {
+  const i = seats.findIndex((s) => s.id === movedId);
+  if (i < 0) return snapA1Seats(seats);
+  const moved = seats[i];
+  const w = toWorld(moved);
+  const nearWall = A1_SIDE_CHAIRS.some((p) => Math.hypot(w.x - p.plan.x, w.z - p.plan.z) < EXTRA.reach);
+
+  const prev = before.find((s) => s.id === movedId);
+  const prevSnapped = snapA1Seats(before);
+  const prevIdx = prevSnapped.findIndex((s) => s.id === movedId);
+  const prevSpot = prevIdx >= 0 ? a1ExtraSpots(prevSnapped)[prevIdx] : null;
+
+  let next: T = moved;
+  if (nearWall) {
+    // Về hàng ghế xanh: bỏ đánh dấu, extraSpotsOf tự xếp vào ghế xanh gần nhất còn trống
+    const { pulled: _p, fromSpot: _f, ...rest } = moved;
+    next = rest as T;
+  } else if (prevSpot || prev?.pulled) {
+    // Từ hàng ghế xanh lên bàn (hoặc ghế đã kéo lên, nay dời chỗ khác quanh bàn)
+    const fromSpot = prevSpot ? A1_SIDE_CHAIRS.indexOf(prevSpot) : prev?.fromSpot;
+    next = { ...moved, pulled: true, ...(fromSpot != null && fromSpot >= 0 ? { fromSpot } : {}) };
+  }
+  let list = seats.map((s, k) => (k === i ? next : s));
+  // Rút ghế đã chen khỏi dãy: những ghế còn lại giãn đều ra
+  if (prev?.pulled) {
+    const row = sideRow(prevSnapped, prevIdx);
+    if (isEven(row.map((k) => prevSnapped[k].y))) list = spreadRow(list, row.filter((k) => k !== prevIdx));
+  }
+  const snapped = snapA1Seats(list);
+  if (nearWall) return snapped;
+
+  // Tránh ngồi chồng: trượt dọc mép bàn tới chỗ trống gần nhất
+  const fp = a1TableFootprint(snapped);
+  if (!fp) return snapped;
+  const extra = a1ExtraSpots(snapped);
+  const others = snapped.filter((_, k) => k !== i && !extra[k]).map(toWorld);
+  const free = (p: { x: number; z: number }) => others.every((o) => Math.hypot(o.x - p.x, o.z - p.z) >= A1_MIN_GAP);
+  const here = toWorld(snapped[i]);
+  if (free(here)) return snapped;
+  const row = sideRow(snapped, i);
+  if (row.length > 3) {
+    // Ghế đầu và cuối dãy quyết định chiều dài bàn nên luôn chen vào giữa chúng
+    const rest = row.filter((k) => k !== i);
+    const at = Math.min(rest.length - 1, Math.max(1, rest.filter((k) => snapped[k].y <= snapped[i].y).length));
+    const order = [...rest.slice(0, at), i, ...rest.slice(at)];
+    if ((snapped[rest[rest.length - 1]].y - snapped[rest[0]].y) / rest.length >= A1_MIN_STEP) return spreadRow(snapped, order);
+  }
+  const track = seatTrack(fp);
+  const s0 = track.of(here);
+  const step = 0.02;
+  for (let d = step; d <= track.total / 2; d += step) {
+    for (const s of [s0 + d, s0 - d]) {
+      const p = track.at(s);
+      if (!free(p)) continue;
+      const pct = toPct(p.x, p.z);
+      return snapped.map((seat, k) => (k === i ? { ...seat, x: round1(pct.x), y: round1(pct.y) } : seat));
+    }
+  }
+  return snapped; // bàn kín chỗ: để nguyên chỗ thả
 }

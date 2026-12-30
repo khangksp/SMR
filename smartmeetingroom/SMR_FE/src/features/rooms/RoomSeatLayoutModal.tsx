@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { App, Modal, Typography } from "antd";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
@@ -118,8 +118,16 @@ export function RoomSeatLayoutModal({ open, room, onClose }: RoomSeatLayoutModal
     setSeats((prev) => prev.map((s) => (s.id === seatId ? { ...s, label } : s)));
   };
 
+  // Ghế đang kéo + sơ đồ ngay trước lúc kéo (để biết ghế xanh được kéo lên bàn hay trả về tường).
+  const dragging = useRef<{ id: string; before: Seat[] } | null>(null);
   const handleSeatMove = (seatId: string, x: number, y: number) => {
+    if (dragging.current?.id !== seatId) dragging.current = { id: seatId, before: seats };
     setSeats((prev) => prev.map((s) => (s.id === seatId ? { ...s, x, y } : s)));
+  };
+  const handleDragEnd = () => {
+    const d = dragging.current;
+    dragging.current = null;
+    commitSeats(d && plan?.dropSeat ? plan.dropSeat(seats, d.id, d.before) : snapToPlan(seats));
   };
 
   const handleShapeChange = (shape: TableShape) => {
@@ -166,7 +174,7 @@ export function RoomSeatLayoutModal({ open, room, onClose }: RoomSeatLayoutModal
         onAddFixture={handleAddFixture}
         onSeatMove={handleSeatMove}
         onTableChange={setTable}
-        onDragEnd={() => commitSeats(snapToPlan(seats))}
+        onDragEnd={handleDragEnd}
         onSeatDelete={handleRemoveSeat}
         onFixtureMove={handleFixtureMove}
         onFixtureDelete={handleRemoveFixture}

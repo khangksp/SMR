@@ -1,4 +1,4 @@
-import { Suspense, useState } from "react";
+import { Suspense, useRef, useState } from "react";
 import { CheckOutlined, DeleteOutlined, EditOutlined, PlusOutlined } from "@ant-design/icons";
 import { Alert, App, Button, Card, Empty, List, Segmented, Skeleton, Space, Spin, Typography } from "antd";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -15,6 +15,7 @@ import { useSeatingChart } from "@/hooks/useSeatingChart";
 import { seatingChartService } from "@/services/seatingChartService";
 import { createFixture, createSeat, getFixtures, getTableGeometry, type TableGeometry } from "@/utils/seatLayout";
 import {
+  TrangThaiCuocHop,
   TrangThaiDiemDanh,
   TABLE_SHAPE,
   VaiTro,
@@ -77,13 +78,21 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
   const { data: meeting } = useMeeting(meetingId);
   const { user } = useAuth();
   const { hasRole } = useMyMeetingRoles(meetingId);
-  const canManage = hasRole(VaiTro.THU_KY);
+  // Họp xong (hoặc đã huỷ) thì sơ đồ khoá lại, chỉ để xem: giữ đúng chỗ ngồi của buổi họp đó. Sơ đồ mặc
+  // định của phòng chưa bao giờ bị đụng tới, nên cuộc họp sau vẫn bắt đầu từ sơ đồ gốc.
+  const isClosed =
+    meeting?.trang_thai === TrangThaiCuocHop.DA_KET_THUC || meeting?.trang_thai === TrangThaiCuocHop.DA_HUY;
+  const canManage = hasRole(VaiTro.THU_KY) && !isClosed;
+  // Kéo ghế (kể cả kéo ghế xanh lên sát bàn) cho riêng cuộc họp này: Thư ký và Chủ trì.
+  const canEditLayout = (hasRole(VaiTro.THU_KY) || hasRole(VaiTro.CHU_TRI)) && !isClosed;
+
   const { message: messageApi, modal } = App.useApp();
   const queryClient = useQueryClient();
   const [assignOpen, setAssignOpen] = useState(false);
   const [initialSeatLabel, setInitialSeatLabel] = useState<string | undefined>();
   const [isEditingLayout, setIsEditingLayout] = useState(false);
   const [viewMode, setViewMode] = useState<"2d" | "3d">("2d");
+  const editing = isEditingLayout && canEditLayout;
 
   const { seats, tableShape, table, fixtures } = getLayoutParts(chart?.layout);
   const assignments = chart?.assignments ?? [];
@@ -227,7 +236,19 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
     });
   };
 
+  // Ghế đang kéo và sơ đồ ngay trước lúc kéo — để lúc thả biết ghế đi từ hàng ghế xanh lên bàn hay ngược lại.
+  const dragging = useRef<{ id: string; before: Seat[] } | null>(null);
+  const handleDragEnd = () => {
+    const d = dragging.current;
+    dragging.current = null;
+    const next = d && plan?.dropSeat ? plan.dropSeat(liveSeats, d.id, d.before) : snapToPlan(liveSeats);
+    const pulledUp = d && next.find((s) => s.id === d.id)?.pulled && !d.before.find((s) => s.id === d.id)?.pulled;
+    if (pulledUp) messageApi.success("Đã kéo ghế lên bàn cho cuộc họp này. Sơ đồ mặc định của phòng không đổi.");
+    persist(next, tableShape, liveTable);
+  };
+
   const handleSeatMove = (seatId: string, x: number, y: number) => {
+    if (dragging.current?.id !== seatId) dragging.current = { id: seatId, before: liveSeats };
     setDraft({
       seats: liveSeats.map((s) => (s.id === seatId ? { ...s, x, y } : s)),
       table: liveTable,
@@ -315,7 +336,7 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
         <Space>
           {/* Chỉ phòng đã dựng mô hình 3D mới hiện nút chuyển — phòng chưa có thì bấm vào
               cũng chỉ ra khung trống, thà ẩn đi. */}
-          {!isEditingLayout && seats.length > 0 && has3d && (
+          {!editing && seats.length > 0 && has3d && (
             <Segmented
               size="small"
               value={viewMode}
@@ -326,28 +347,46 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
               ]}
             />
           )}
-          {canManage && (
+          {(canManage || canEditLayout) && (
           <Space>
-            {!isEditingLayout && (
+            {canManage && !editing && (
               <Button type="link" icon={<PlusOutlined />} onClick={handleOpenAssign}>
                 Gán vị trí
               </Button>
             )}
+            {canEditLayout && (
             <Button
               type="link"
-              icon={isEditingLayout ? <CheckOutlined /> : <EditOutlined />}
+              icon={editing ? <CheckOutlined /> : <EditOutlined />}
               onClick={() => setIsEditingLayout((v) => !v)}
             >
-              {isEditingLayout ? "Xong" : "Chỉnh sửa sơ đồ"}
+              {editing ? "Xong" : "Chỉnh sửa sơ đồ"}
             </Button>
+            )}
           </Space>
           )}
         </Space>
       }
     >
+      {isClosed && seats.length > 0 && (
+        <Alert
+          style={{ marginBottom: 8 }}
+          type="info"
+          showIcon
+          message="Cuộc họp đã kết thúc: sơ đồ được giữ nguyên đúng chỗ ngồi lúc họp để xem lại, không sửa được nữa. Sơ đồ mặc định của phòng không bị thay đổi."
+        />
+      )}
+      {editing && plan?.dropSeat && (
+        <Alert
+          style={{ marginBottom: 8 }}
+          type="info"
+          showIcon
+          message="Muốn ngồi gần bàn thì kéo ghế xanh sát tường lên mép bàn; kéo về sát tường để trả lại. Chỉ đổi cho cuộc họp này, người được gán ghế đi theo ghế."
+        />
+      )}
       {isLoading ? (
         <Skeleton active />
-      ) : isEditingLayout ? (
+      ) : editing ? (
         <SeatingLayoutEditor
           tableShape={tableShape}
           table={liveTable}
@@ -359,7 +398,7 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
           onAddFixture={handleAddFixture}
           onSeatMove={handleSeatMove}
           onTableChange={handleTableChange}
-          onDragEnd={() => persist(snapToPlan(liveSeats), tableShape, liveTable)}
+          onDragEnd={handleDragEnd}
           onSeatDelete={handleRemoveSeat}
           onFixtureMove={handleFixtureMove}
           onFixtureDelete={handleRemoveFixture}
@@ -383,8 +422,8 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
           <MeetingRoom3D
             meetingId={meetingId}
             currentUserId={user?.id}
-            onSeatClick={handleSeatClick}
-            onSeatRelease={handleRelease3D}
+            onSeatClick={isClosed ? undefined : handleSeatClick}
+            onSeatRelease={isClosed ? undefined : handleRelease3D}
           />
         </Suspense>
         </Room3DBoundary>
@@ -407,7 +446,7 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
             />
           )}
           <Space wrap size={[16, 4]} style={{ marginBottom: 8 }}>
-            {!canManage && (
+            {!canManage && !isClosed && (
               <Text>
                 {myAssignment ? (
                   <>
@@ -437,9 +476,9 @@ export function SeatingTab({ meetingId }: SeatingTabProps) {
             assignments={assignments}
             canManage={canManage}
             currentUserId={user?.id}
-            canSelfRegister
-            onSeatClick={handleSeatClick}
-            onUnassign={handleRemove}
+            canSelfRegister={!isClosed}
+            onSeatClick={isClosed ? undefined : handleSeatClick}
+            onUnassign={isClosed ? undefined : handleRemove}
             plan={plan}
           />
         </>

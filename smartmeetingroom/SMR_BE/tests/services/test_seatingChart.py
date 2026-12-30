@@ -220,3 +220,69 @@ def test_auto_seating_takes_turns_when_many_people_arrive_together(app, monkeypa
         t.join(timeout=10)
     assert seated == set(range(20)) and not missed and not overlaps
     assert len(runs) < 20
+
+
+def _meeting_in_room(secretary, chair, room, title, start="2026-08-22T09:00:00"):
+    return create_meeting(
+        {
+            "tieu_de": title,
+            "thoi_gian_bat_dau": start,
+            "chu_tri_user_id": chair.id,
+            "room_id": room.id,
+        },
+        secretary.id,
+    )
+
+
+def test_pulled_seat_stays_in_meeting_and_room_default_unchanged(app):
+    """Kéo ghế xanh lên sát bàn chỉ đổi sơ đồ CỦA CUỘC HỌP đó; phòng vẫn giữ sơ đồ gốc cho cuộc họp sau,
+    và cuộc họp cũ mở lại vẫn thấy đúng chỗ ghế đã kéo cùng người ngồi."""
+    from app.models import db
+    from app.models.enums import TrangThaiCuocHop
+
+    secretary = _register("thuky_pull@example.com")
+    chair = _register("chutri_pull@example.com")
+    room = create_room({"ten_phong": "Phòng kéo ghế", "suc_chua": 45, "vi_tri": "Tầng 1"}, secretary.id)
+    room_layout = {"seats": [{"id": "s1", "label": "A1", "x": 22.5, "y": 17.5}, {"id": "g20", "label": "Ghế 20", "x": 6, "y": 30}]}
+    set_room_seat_layout(room.id, room_layout, secretary.id)
+
+    meeting = _meeting_in_room(secretary, chair, room, "Họp kéo ghế lên bàn")
+    chart = get_or_create_chart(meeting.id)
+    pulled = {"seats": [{"id": "s1", "label": "A1", "x": 22.5, "y": 17.5},
+                        {"id": "g20", "label": "Ghế 20", "x": 50, "y": 8, "pulled": True, "fromSpot": 4}]}
+    # Chủ trì cũng được kéo ghế trong cuộc họp của mình
+    set_layout(meeting.id, pulled, chair.id)
+    assign_seat(meeting.id, {"user_id": chair.id, "vi_tri": "Ghế 20"}, secretary.id)
+
+    db.session.refresh(room)
+    assert room.seat_layout == room_layout
+    later = _meeting_in_room(secretary, chair, room, "Họp sau", start="2026-08-22T15:00:00")  # khác giờ: không trùng lịch phòng
+    assert get_or_create_chart(later.id).layout == room_layout
+
+    # Họp xong: sơ đồ khoá lại, vẫn giữ đúng chỗ đã kéo và người ngồi
+    meeting.trang_thai = TrangThaiCuocHop.DA_KET_THUC
+    db.session.commit()
+    for attempt in (
+        lambda: set_layout(meeting.id, room_layout, secretary.id),
+        lambda: assign_seat(meeting.id, {"user_id": secretary.id, "vi_tri": "A1"}, secretary.id),
+    ):
+        try:
+            attempt()
+            assert False, "Cuộc họp đã kết thúc thì không được sửa sơ đồ"
+        except ValueError:
+            pass
+    chart = get_or_create_chart(meeting.id)
+    assert chart.layout == pulled
+    assert [(a.user_id, a.vi_tri) for a in chart.assignments] == [(chair.id, "Ghế 20")]
+
+
+def test_meeting_copy_of_room_layout_is_independent_object(app):
+    secretary = _register("thuky_copy@example.com")
+    chair = _register("chutri_copy@example.com")
+    room = create_room({"ten_phong": "Phòng bản sao", "suc_chua": 10, "vi_tri": "Tầng 1"}, secretary.id)
+    room_layout = {"seats": [{"id": "s1", "label": "A1", "x": 10, "y": 10}]}
+    set_room_seat_layout(room.id, room_layout, secretary.id)
+
+    chart = get_or_create_chart(_meeting_in_room(secretary, chair, room, "Họp bản sao").id)
+    chart.layout["seats"][0]["x"] = 99  # sửa tại chỗ trên bản của cuộc họp
+    assert room.seat_layout["seats"][0]["x"] == 10

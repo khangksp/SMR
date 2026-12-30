@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 
 from app.helpers.DateTimeHelper import to_iso_utc
@@ -521,10 +522,20 @@ def start_meeting(meeting_id, current_user_id):
         meeting.trang_thai = TrangThaiCuocHop.DANG_DIEN_RA
         meeting.bat_dau_thuc_te = datetime.now(timezone.utc).replace(tzinfo=None)
         db.session.commit()
-        return meeting
     except Exception as e:
         db.session.rollback()
         raise Exception(f"Đã xảy ra lỗi khi bắt đầu cuộc họp: {str(e)}")
+
+    # Chốt bản sao sơ đồ chỗ ngồi của phòng cho cuộc họp này ngay lúc bắt đầu (nếu chưa có), để sau
+    # này có đổi sơ đồ mặc định của phòng thì mở lại cuộc họp vẫn thấy đúng chỗ ngồi hôm đó.
+    try:
+        from app.services.seatingChart import get_or_create_chart  # import muộn: tránh vòng import
+
+        get_or_create_chart(meeting_id)
+    except Exception as e:
+        db.session.rollback()
+        logging.getLogger(__name__).error(f"Không tạo được sơ đồ chỗ ngồi cho cuộc họp {meeting_id}: {e}")
+    return meeting
 
 
 def end_meeting(meeting_id, current_user_id):

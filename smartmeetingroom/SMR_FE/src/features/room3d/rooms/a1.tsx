@@ -69,7 +69,8 @@ function A1Decor({ footprint, items }: { footprint: TableFootprint; items: Place
       <Podium position={podium} />
 
       {/* Hàng ghế xanh dọc CẢ HAI tường — ghế thêm trên sơ đồ ngồi đúng vào những ghế này */}
-      {A1_SIDE_CHAIRS.map((c) => (
+      {/* Chiếc nào đã được mang lên bàn trong cuộc họp này thì không còn ở sát tường nữa */}
+      {A1_SIDE_CHAIRS.filter((_, k) => !items.some((i) => i.seat.pulled && i.seat.fromSpot === k)).map((c) => (
         <ObserverChair
           key={`${c.x}|${c.z}`}
           position={[c.x, 0, c.z]}

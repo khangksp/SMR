@@ -1,3 +1,4 @@
+import copy
 import logging
 import threading
 import time
@@ -26,6 +27,17 @@ from app.services.meetingParticipant import (
 logger = logging.getLogger(__name__)
 
 CHAIR_SEAT_LABEL = "Chủ trì"
+# Họp xong / đã huỷ: sơ đồ của cuộc họp đó khoá lại, chỉ để xem lại đúng chỗ ngồi hôm đó.
+CLOSED_STATES = (TrangThaiCuocHop.DA_KET_THUC, TrangThaiCuocHop.DA_HUY)
+
+
+def _assert_chart_open(meeting_id):
+    meeting = get_meeting_by_id(meeting_id)
+    if meeting.trang_thai in CLOSED_STATES:
+        raise AppError(
+            ErrorCode.INVALID_STATE,
+            "Cuộc họp đã kết thúc, sơ đồ chỗ ngồi được giữ nguyên để xem lại và không sửa được nữa.",
+        )
 
 # shortcut: khoá trong một tiến trình (máy chủ chạy 1 worker), đổi sang khoá Redis nếu chạy nhiều worker
 _seat_locks = defaultdict(threading.Lock)
@@ -53,7 +65,9 @@ def get_or_create_chart(meeting_id):
     if meeting.room_id:
         room = db.session.get(Room, meeting.room_id)
         if room and room.seat_layout:
-            initial_layout = room.seat_layout
+            # Bản sao SÂU: người họp kéo ghế (kể cả kéo ghế xanh lên bàn) chỉ đổi sơ đồ của cuộc họp
+            # này; sơ đồ mặc định của phòng giữ nguyên cho các cuộc họp sau.
+            initial_layout = copy.deepcopy(room.seat_layout)
 
     try:
         chart = SeatingChart(meeting_id=meeting_id, layout=initial_layout)
@@ -66,7 +80,10 @@ def get_or_create_chart(meeting_id):
 
 
 def set_layout(meeting_id, layout, current_user_id):
-    assert_role(meeting_id, current_user_id, [VaiTro.THU_KY])
+    """Sửa sơ đồ CỦA CUỘC HỌP NÀY (kéo ghế, kéo ghế xanh lên sát bàn…): Thư ký hoặc Chủ trì, khi cuộc
+    họp chưa kết thúc. Không đụng Room.seat_layout."""
+    assert_role(meeting_id, current_user_id, [VaiTro.THU_KY, VaiTro.CHU_TRI])
+    _assert_chart_open(meeting_id)
     chart = get_or_create_chart(meeting_id)
 
     try:
@@ -94,6 +111,7 @@ def assign_seat(meeting_id, data, current_user_id):
     Thư ký gán vào ghế đang được hệ thống tự xếp thì gán tay được ưu tiên: người đang ngồi đó
     được xếp sang ghế khác."""
     assert_participant(meeting_id, current_user_id)
+    _assert_chart_open(meeting_id)
     chart = get_or_create_chart(meeting_id)
 
     user_id = data.get("user_id") or current_user_id
@@ -300,6 +318,7 @@ def seat_of(meeting_id, user_id):
 def remove_assignment(meeting_id, assignment_id, current_user_id):
     """Thư ký bỏ gán bất kỳ ai; người tham dự thường chỉ bỏ được ghế của chính mình."""
     assert_participant(meeting_id, current_user_id)
+    _assert_chart_open(meeting_id)
     chart = get_or_create_chart(meeting_id)
 
     assignment = SeatingAssignment.query.filter_by(

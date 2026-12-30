@@ -25,7 +25,8 @@ import { ShotDirector } from "./ShotDirector";
 import { type TvCameraState, type TvPerson, TvScreen, type TvShare } from "./TvScreen";
 import { type PickerTile, type SnapshotFn, SnapshotTaker, TvMonitorOverlay } from "./ViewPicker";
 import { pushIntoWalkArea } from "./walkArea";
-import { footprintFromSeats, snapToTable } from "./tableGeometry";
+import { tableFootprint } from "./extraSeats";
+import { snapToTable } from "./tableGeometry";
 
 const { Text } = Typography;
 
@@ -199,7 +200,11 @@ export function Room3DView({
     // Bàn chính chỉ dựng theo ghế ngồi ở bàn; ghế thêm ngồi vào ghế có sẵn trong phòng
     const extra = getRoomPlan(scene.key)?.extraSpots?.(seats) ?? [];
     const points = world.filter((_, i) => !extra[i]).map((w) => ({ x: w.x, z: w.z }));
-    const footprint = footprintFromSeats(points);
+    // Ghế kéo thêm lên bàn trong cuộc họp không làm bàn dài/phình ra (xem extraSeats.ts::tableFootprint)
+    const footprint = tableFootprint(
+      world.map((w) => ({ x: w.x, z: w.z, pulled: w.seat.pulled })),
+      extra,
+    );
     if (!footprint) return null;
 
     // Ghép người vào ghế theo NHÃN ghế, không phải theo id: BE lưu SeatingAssignment.vi_tri bằng

@@ -30,7 +30,17 @@ export interface SeatingLayout {
   tableWidth?: number;
   tableHeight?: number;
   /** x, y: % vị trí tâm ghế trong khung thiết kế (0–100, mốc 0,0 ở góc trên-trái). */
-  seats: { id: string; label: string; x: number; y: number }[];
+  seats: {
+    id: string;
+    label: string;
+    x: number;
+    y: number;
+    /** Ghế được kéo từ hàng ghế có sẵn sát tường lên ngồi ở bàn chính, CHỈ trong cuộc họp này
+     *  (xem features/room3d/extraSeats.ts). Sơ đồ mặc định của phòng không đổi. */
+    pulled?: boolean;
+    /** Chỉ số chiếc ghế có sẵn đã được mang lên — chỗ đó trong phòng để trống. */
+    fromSpot?: number;
+  }[];
   /** Vật cố định trong phòng (màn hình chiếu, cửa ra vào) — chỉ để người xem định hướng, không gán
    * người vào. x/y là góc trên-trái, width/height theo % khung (cùng quy ước với bàn). */
   fixtures?: SeatingFixture[];
