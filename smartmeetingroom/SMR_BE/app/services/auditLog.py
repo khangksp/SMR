@@ -152,6 +152,8 @@ ACTIONS = {
     "admin.save_invitation_template_route": ("QUAN_TRI", "Sửa mẫu thư mời", None),
     "security.ban_route": ("BAO_MAT", _ban_label, None),
     "security.unban_route": ("BAO_MAT", _unban_label, None),
+    "security.push_subscribe_route": ("BAO_MAT", "Bật thông báo đẩy bảo mật trên một trình duyệt", 10),
+    "security.push_unsubscribe_route": ("BAO_MAT", "Tắt thông báo đẩy bảo mật trên một trình duyệt", None),
     "security.settings_update_route": ("QUAN_TRI", _settings_label, None),
     "security.settings_reset_route": ("QUAN_TRI", lambda: _settings_label().replace("Đổi", "Đặt lại", 1), None),
     "ops.backup_run_route": ("QUAN_TRI", "Yêu cầu sao lưu CSDL ngay", None),
@@ -271,6 +273,7 @@ SENSITIVE = {
     "admin.update_user_route",  # chỉ khi khoá / mở khoá tài khoản, xem _is_sensitive
     "security.ban_route",
     "security.unban_route",
+    "security.push_subscribe_route",  # có thêm một máy nhận cảnh báo bảo mật: các quản trị viên khác nên biết
     "admin.audit_logs_export_route",
     "security.settings_update_route",
     "security.settings_reset_route",
@@ -292,7 +295,7 @@ def _is_sensitive(endpoint):
     return endpoint in SENSITIVE
 
 
-_NAME_KEYS = ("tieu_de", "ten_cong_viec", "ten_phong", "ten_don_vi", "ho_va_ten", "ten_file")
+_NAME_KEYS = ("tieu_de", "ten_cong_viec", "ten_phong", "ten_don_vi", "ho_va_ten", "ten_file", "ten_thiet_bi")
 
 
 def _before():
@@ -403,6 +406,13 @@ def _after(resp):
 
 def _alert(entry):
     from app.services.security import send_alert
+
+    try:  # thông báo đẩy tới các quản trị viên khác (services/securityPush.py)
+        from app.services import securityPush
+
+        securityPush.notify_sensitive(entry)
+    except Exception:
+        log.exception("audit: không xếp được thông báo đẩy thao tác nhạy cảm")
 
     when = (entry.created_at or datetime.now(timezone.utc).replace(tzinfo=None)) + _VN
     send_alert(

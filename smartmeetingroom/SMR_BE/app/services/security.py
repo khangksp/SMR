@@ -143,6 +143,31 @@ class _MemoryStore:
             q.append(now)
             return len(q)
 
+    def set_nx(self, key, value, ttl):
+        """Đặt khoá nếu chưa có — trả về True nếu mình là người đặt (dùng làm khoá "ai đang gửi")."""
+        with self._lock:
+            if self._alive(key):
+                return False
+            self._kv[key] = value
+            self._exp[key] = time.time() + ttl
+            return True
+
+    def qpush(self, key, raw, ttl):
+        with self._lock:
+            q = self._windows.setdefault("q:" + key, [])
+            q.append(raw)
+
+    def qdrain(self, key):
+        with self._lock:
+            q = self._windows.get("q:" + key) or []
+            out = list(q)
+            q.clear()
+            return out
+
+    def qlen(self, key):
+        with self._lock:
+            return len(self._windows.get("q:" + key) or [])
+
     def push_event(self, raw):
         with self._lock:
             self._list.insert(0, raw)
@@ -195,6 +220,24 @@ class _RedisStore:
         p.expire(k, int(window) + 1)
         return p.execute()[2]
 
+    def set_nx(self, key, value, ttl):
+        return bool(self.r.set(self.PREFIX + key, value, ex=max(1, int(ttl)), nx=True))
+
+    def qpush(self, key, raw, ttl):
+        p = self.r.pipeline()
+        p.rpush(self.PREFIX + "q:" + key, raw)
+        p.expire(self.PREFIX + "q:" + key, max(1, int(ttl)))
+        p.execute()
+
+    def qdrain(self, key):
+        p = self.r.pipeline()  # MULTI/EXEC: đọc hết rồi xoá trong một bước, không mất mục chen vào giữa
+        p.lrange(self.PREFIX + "q:" + key, 0, -1)
+        p.delete(self.PREFIX + "q:" + key)
+        return p.execute()[0]
+
+    def qlen(self, key):
+        return self.r.llen(self.PREFIX + "q:" + key)
+
     def push_event(self, raw):
         p = self.r.pipeline()
         p.lpush(self.PREFIX + "events", raw)
@@ -235,6 +278,9 @@ def store():
 def reset_for_tests():
     store().clear()
     opsSettings.invalidate()
+    from app.services import securityPush
+
+    securityPush.reset_for_tests()
 
 
 # ---------------------------------------------------------------- IP
@@ -332,19 +378,51 @@ def ban_info(ip):
         return {"ip": ip}
 
 
+# Tái phạm: IP bị tự chặn lại trong vòng 90 ngày kể từ lần đầu thì lần sau chặn lâu gấp 4 (7 ngày → 28 ngày → 90 ngày)
+OFFENSE_MEMORY = 90 * 86400
+OFFENSE_FACTOR = 4
+OFFENSE_MAX_SECONDS = 90 * 86400
+
+
+def escalated_seconds(base, offense):
+    """Thời gian chặn cho lần tự chặn thứ `offense` (1 = lần đầu)."""
+    if offense <= 1:
+        return int(base)
+    return int(min(base * OFFENSE_FACTOR ** (offense - 1), max(base, OFFENSE_MAX_SECONDS)))
+
+
 def ban(ip, reason, seconds=None, by=None, kind="BAN"):
     """Chặn IP. Trả về thông tin lệnh chặn (None nếu IP thuộc diện không được chặn)."""
     if not can_ban(ip) and kind == "BAN":
         return None
+    offense = 0
+    if kind == "BAN" and not seconds:
+        offense = store().incr(f"offense:{ip}", OFFENSE_MEMORY)
+        seconds = escalated_seconds(settings()["ban_hours"] * 3600, offense)
+        if offense > 1:
+            reason = f"{reason} (bị chặn lần thứ {offense} gần đây, chặn lâu hơn)"
     seconds = int(seconds or settings()["ban_hours"] * 3600)
     until = _now() + timedelta(seconds=seconds)
     info = {"ip": ip, "reason": reason[:200], "at": _now().isoformat(), "until": until.isoformat(), "by": by, "kind": kind}
+    if offense:
+        info["offense"] = offense
     store().set(f"ban:{ip}", json.dumps(info, ensure_ascii=False), seconds)
     record_event(kind, ip, reason, extra={"until": info["until"], "by": by})
     if kind == "BAN":
         _audit_auto_ban(info, seconds)
         _alert_ban(info)
+        _push_ban(info)
     return info
+
+
+def _push_ban(info):
+    """Thông báo đẩy về máy quản trị viên (gom lại khi nhiều IP bị chặn dồn dập) — services/securityPush.py."""
+    try:
+        from app.services import securityPush
+
+        securityPush.notify_ban(info)
+    except Exception as e:
+        log.error(f"security: không xếp được thông báo đẩy: {e}")
 
 
 def _audit_auto_ban(info, seconds):
@@ -362,6 +440,7 @@ def _audit_auto_ban(info, seconds):
 def unban(ip, by=None):
     existed = store().get(f"ban:{ip}") is not None
     store().delete(f"ban:{ip}")
+    store().delete(f"offense:{ip}")  # quản trị viên gỡ = chặn nhầm → lần sau tính lại từ đầu
     for kind in ("ATTACK", "TRAP", "FAIL"):
         store().delete(f"cnt:{kind}:{ip}")
     if existed:

@@ -8,6 +8,7 @@ import { useSearchParams } from "react-router-dom";
 import { TimeCell } from "@/features/admin/AuditLogTable";
 import { ActivityTab, type ActivityMeta } from "@/features/admin/security/ActivityTab";
 import { BAN_DURATIONS, useIpBlockActions } from "@/features/admin/security/ipActions";
+import { PushCard } from "@/features/admin/security/PushCard";
 import { useElementWidth } from "@/hooks/useElementWidth";
 import { adminService, type SecurityBan } from "@/services/adminService";
 
@@ -112,6 +113,7 @@ export function AdminSecurityPage() {
           description="Máy chủ đang đặt SECURITY_ENABLED=false nên không phát hiện và không chặn IP nào. Bật lại trong tệp cấu hình của máy chủ."
         />
       )}
+      <PushCard />
 
       <Tabs
         activeKey={tab}

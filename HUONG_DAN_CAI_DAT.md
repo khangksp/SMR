@@ -127,6 +127,8 @@ Những phần sau không bắt buộc, thiếu thì các chức năng còn lạ
 | Camera phòng ISRC | `CAMERA_CREDENTIALS`, `CAMERA_ALLOWED_HOSTS` | Không có hình camera thật |
 | Thông báo tới điện thoại | `FIREBASE_CREDENTIALS_FILE` | Chỉ nhận thông báo khi đang mở ứng dụng |
 
+**Thông báo đẩy bảo mật về máy quản trị viên.** Không cần điền gì: máy chủ tự tạo khoá lần đầu. Quản trị viên vào Quản trị → Bảo mật, bấm **Bật trên máy này** (Edge hoặc Chrome trên máy tính, Chrome trên Android), rồi bấm **Gửi thử**. Trang phải mở bằng `https://` (hoặc `localhost`). Máy chủ cần ra được Internet tới dịch vụ đẩy của trình duyệt (`*.notify.windows.com`, `fcm.googleapis.com`, `*.push.services.mozilla.com`). Đổi mức gom tin bằng `SECURITY_PUSH_BATCH_SECONDS` (mặc định 120 giây) và `SECURITY_PUSH_MAX_PER_HOUR` (mặc định 20).
+
 **Ứng dụng Android.** Cần Node.js 22 và Android Studio.
 
 1. Trong thư mục `APP_SMR_FE`, chép `.env.example` thành `.env`, sửa `EXPO_PUBLIC_API_BASE_URL` thành `http://<IP máy tính>:8080/api/v1` (xem IP bằng lệnh `ipconfig`; điện thoại và máy tính phải chung mạng).

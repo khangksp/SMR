@@ -201,6 +201,12 @@ class Config:
     # Thư tóm tắt hằng ngày (giờ địa phương), chỉ gửi khi có IP bị chặn hoặc số sự kiện >= ngưỡng
     SECURITY_DIGEST_HOUR = int(os.getenv("SECURITY_DIGEST_HOUR", "7"))
     SECURITY_DIGEST_MIN_EVENTS = int(os.getenv("SECURITY_DIGEST_MIN_EVENTS", "50"))
+    # Thông báo đẩy về trình duyệt / máy của quản trị viên khi tự chặn IP (services/securityPush.py): IP đầu tiên
+    # báo ngay, các IP bị chặn tiếp trong BATCH giây gom thành một thông báo; tối đa MAX_PER_HOUR thông báo mỗi giờ.
+    SECURITY_PUSH_BATCH_SECONDS = int(os.getenv("SECURITY_PUSH_BATCH_SECONDS", "120"))
+    SECURITY_PUSH_MAX_PER_HOUR = int(os.getenv("SECURITY_PUSH_MAX_PER_HOUR", "20"))
+    # Khoá VAPID (PEM, EC P-256) để ký thông báo đẩy. Để trống: máy chủ tự tạo lần đầu và lưu trong CSDL.
+    WEBPUSH_VAPID_PRIVATE_KEY = os.getenv("WEBPUSH_VAPID_PRIVATE_KEY", "")
     # "redis" (dùng chung giữa các tiến trình — mặc định) hoặc "memory" (chỉ dùng khi chạy test)
     SECURITY_STORE = os.getenv("SECURITY_STORE", "redis")
 

@@ -464,6 +464,46 @@ def ip_states_route():
     return _run(_states, get_current_user_id(), request.args)
 
 
+# ---------------------------------------------------------------- Thông báo đẩy về máy quản trị viên
+
+
+@security_bp.route("/admin/security/push", methods=["GET"])
+@jwt_required()
+def push_status_route():
+    """Khoá công khai để trình duyệt đăng ký + các trình duyệt của chính quản trị viên này đã bật."""
+    from app.services import securityPush
+
+    return _run(securityPush.status, get_current_user_id())
+
+
+@security_bp.route("/admin/security/push/subscriptions", methods=["POST"])
+@jwt_required()
+def push_subscribe_route():
+    from app.services import securityPush
+
+    return _run(
+        securityPush.subscribe, get_current_user_id(), request.get_json(silent=True) or {},
+        request.headers.get("User-Agent", ""), status=201,
+    )
+
+
+@security_bp.route("/admin/security/push/subscriptions", methods=["DELETE"])
+@jwt_required()
+def push_unsubscribe_route():
+    """Tắt một trình duyệt: {endpoint} (máy đang dùng) hoặc {id} (từ danh sách)."""
+    from app.services import securityPush
+
+    return _run(securityPush.unsubscribe, get_current_user_id(), request.get_json(silent=True) or {})
+
+
+@security_bp.route("/admin/security/push/test", methods=["POST"])
+@jwt_required()
+def push_test_route():
+    from app.services import securityPush
+
+    return _run(securityPush.send_test, get_current_user_id())
+
+
 # ---------------------------------------------------------------- Cài đặt (lịch sao lưu — Quản trị → Sao lưu)
 
 

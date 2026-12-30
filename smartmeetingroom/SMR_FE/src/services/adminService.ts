@@ -75,6 +75,27 @@ export interface SecurityBan {
   kind: "BAN" | "MANUAL_BAN";
 }
 
+/** Một trình duyệt của quản trị viên đã bật thông báo đẩy bảo mật. */
+export interface PushDevice {
+  id: number;
+  ten_thiet_bi: string | null;
+  /** Mấy ký tự cuối địa chỉ nhận thông báo — để biết dòng nào là trình duyệt đang dùng */
+  endpoint_tail: string;
+  created_at: string;
+  last_seen_at: string;
+  last_ok_at: string | null;
+}
+
+export interface PushStatus {
+  /** Khoá công khai VAPID (base64url) để trình duyệt đăng ký */
+  public_key: string;
+  devices: PushDevice[];
+  batch_seconds: number;
+  max_per_hour: number;
+  /** Máy chủ có cấu hình Firebase (gửi thêm tới app điện thoại) */
+  mobile_push: boolean;
+}
+
 export interface SecurityEvent {
   at: string;
   kind: string;
@@ -529,6 +550,21 @@ export const adminService = {
   },
   resetOpsSettings(names?: OpsSettingName[]) {
     return request<OpsSettingsPayload>({ method: "POST", url: "/admin/security/settings/reset", data: names ? { names } : {} });
+  },
+  pushStatus() {
+    return request<PushStatus>({ method: "GET", url: "/admin/security/push" });
+  },
+  pushSubscribe(subscription: PushSubscriptionJSON) {
+    return request<PushDevice>({ method: "POST", url: "/admin/security/push/subscriptions", data: { subscription } });
+  },
+  pushUnsubscribe(target: { endpoint: string } | { id: number }) {
+    return request<{ removed: number }>({ method: "DELETE", url: "/admin/security/push/subscriptions", data: target });
+  },
+  pushTest() {
+    return request<{ devices: number; ok: number; gone: number; error: number }>({
+      method: "POST",
+      url: "/admin/security/push/test",
+    });
   },
   securityActivity(params: ActivityQuery) {
     return request<ActivityPage>({ method: "GET", url: "/admin/security/activity", params });

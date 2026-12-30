@@ -35,6 +35,7 @@ from .Room import Room
 from .SupportRequest import SupportRequest
 from .RevokedToken import RevokedToken
 from .DeviceToken import DeviceToken
+from .WebPushSubscription import WebPushSubscription
 from .OpinionPoll.opinion_poll import OpinionPoll
 from .OpinionPoll.opinion_poll_target import OpinionPollTarget
 from .OpinionPoll.opinion_poll_vote import OpinionPollVote
